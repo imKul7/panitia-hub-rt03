@@ -65,12 +65,6 @@ if (workspaceBody && workspaceSidebar && window.fetch && window.DOMParser
     setProgress('Membuka halaman…', true);
   }
 
-  function setSidebarClosed() {
-    // The existing Alpine x-data scope controls sidebar visibility.
-    // A click on the rendered link also invokes its @click directive.
-    workspaceBody.querySelector('.sidebar-scrim')?.dispatchEvent(new Event('rt03:navigation-start'));
-  }
-
   function currentNavSignature(root) {
     return [...root.querySelectorAll('nav.sidebar-nav a[href]')].map(a => {
       const url = new URL(a.getAttribute('href'), location.origin);
@@ -230,13 +224,31 @@ if (workspaceBody && workspaceSidebar && window.fetch && window.DOMParser
     void navigate(url, 'pop', event.state?.scrollY || 0);
   });
 
+  let scrollSaveTimer = null;
   window.addEventListener('scroll', () => {
     if (isChangingPage || !history.state?.rt03Workspace) return;
-    // Save scroll in browser history for Back/Forward without extra request.
-    history.replaceState({ ...history.state, scrollY: window.scrollY }, '', location.href);
+    // Debounce history.replaceState to avoid Safari's 100 calls / 30s SecurityError and scroll jank.
+    if (scrollSaveTimer) clearTimeout(scrollSaveTimer);
+    scrollSaveTimer = setTimeout(() => {
+      scrollSaveTimer = null;
+      if (isChangingPage || !history.state?.rt03Workspace) return;
+      try {
+        history.replaceState({ ...history.state, scrollY: window.scrollY }, '', location.href);
+      } catch {
+        // Ignore transient browser history throttling.
+      }
+    }, 200);
   }, { passive: true });
 
-  window.addEventListener('pageshow', () => currentPage(location.pathname));
+  window.addEventListener('pageshow', () => {
+    currentPage(location.pathname);
+    setProgress('', false);
+    document.querySelectorAll('form[data-rt03-submitting], form.rt03-form-submitting').forEach(form => {
+      delete form.dataset.rt03Submitting;
+      form.classList.remove('rt03-form-submitting');
+      form.removeAttribute('aria-busy');
+    });
+  });
   currentPage(location.pathname);
 
   // Preserve normal POST/PATCH/DELETE, file upload and backend flash messages.

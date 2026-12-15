@@ -48,10 +48,7 @@ final class RoleMenu
             $label = 'Super Admin';
             $description = 'Kelola akun, periode & sistem.';
         } else {
-            $memberships = $user->memberships()->with('division')
-                ->where('event_period_id', $period->id)
-                ->where('is_active', true)
-                ->get();
+            $memberships = Access::memberships($user, $period);
             $roles = $memberships->pluck('role')->unique()->all();
             $divisions = $memberships
                 ->filter(fn ($membership) => in_array($membership->role, ['koordinator', 'anggota'], true))

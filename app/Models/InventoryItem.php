@@ -4,4 +4,6 @@ use Illuminate\Database\Eloquent\Model;
 class InventoryItem extends Model {
     protected $table = 'inventory_items';
     protected $guarded = ['id'];
+
+    public function movements() { return $this->hasMany(InventoryMovement::class); }
 }

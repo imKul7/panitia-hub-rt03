@@ -48,7 +48,7 @@
       <span class="rt03-anthem-dock-icon" aria-hidden="true"><i data-lucide="music-2"></i></span>
       <div class="rt03-anthem-dock-copy">
         <strong>Instrumental Indonesia Raya</strong>
-        <span data-rt03-anthem-status aria-live="polite">Menyiapkan musik...</span>
+        <span data-rt03-anthem-status>Menyiapkan musik...</span>
       </div>
       <button class="rt03-anthem-toggle" type="button" data-rt03-anthem-toggle
               aria-label="Putar musik instrumental" aria-pressed="false">

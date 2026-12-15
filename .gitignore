@@ -35,6 +35,7 @@ yarn-error.log
 /storage/app/
 /storage/framework/
 /storage/logs/
+/storage/rt03-demo-backups/
 /database/*.sqlite
 /database/*.sqlite-*
 /database/*.db

@@ -52,8 +52,20 @@ class GalleryController extends Controller
     {
         $period = PublicPeriod::current();
         abort_unless($period && (int) $item->event_period_id === (int) $period->id, 404);
-        abort_unless($item->is_published && $item->consent_confirmed,404);
-        abort_unless(Storage::disk('local')->exists($item->file_path),404);
-        return Storage::disk('local')->response($item->file_path,'foto-rt03-'.$item->id, ['Content-Type'=>$item->mime_type, 'X-Content-Type-Options'=>'nosniff']);
+        abort_unless($item->is_published && $item->consent_confirmed, 404);
+        abort_unless(
+            str_starts_with($item->file_path, 'private/gallery/'.$period->id.'/')
+            && !str_contains($item->file_path, '..'),
+            404
+        );
+        $disk = Storage::disk('local');
+        abort_unless($disk->exists($item->file_path), 404);
+        $mime = $disk->mimeType($item->file_path);
+        abort_unless(in_array($mime, ['image/jpeg', 'image/png', 'image/webp'], true), 404);
+        return $disk->response($item->file_path, 'foto-rt03-'.$item->id, [
+            'Content-Type' => $mime,
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control' => 'no-store, must-revalidate',
+        ]);
     }
 }

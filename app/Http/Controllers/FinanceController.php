@@ -96,9 +96,18 @@ class FinanceController extends Controller
     public function proof(FinancialTransaction $transaction)
     {
         Access::ensure('finance-view');
-        abort_unless($transaction->event_period_id===Workspace::period()->id && $transaction->proof_file,404);
-        abort_unless(Storage::disk('local')->exists($transaction->proof_file),404);
-        return Storage::disk('local')->download($transaction->proof_file,$transaction->proof_name ?: 'bukti');
+        $period = Workspace::period();
+        abort_unless($transaction->event_period_id === $period->id && $transaction->proof_file, 404);
+        abort_unless(
+            str_starts_with($transaction->proof_file, 'private/finance/'.$period->id.'/')
+            && !str_contains($transaction->proof_file, '..'),
+            404
+        );
+        abort_unless(Storage::disk('local')->exists($transaction->proof_file), 404);
+        return Storage::disk('local')->download($transaction->proof_file, $transaction->proof_name ?: 'bukti', [
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control' => 'private, no-store, max-age=0',
+        ]);
     }
 
     public function requests()

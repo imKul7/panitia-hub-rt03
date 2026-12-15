@@ -9,11 +9,14 @@ public/build
 public/hot
 public/storage
 public/audio/*.mp3
+!public/audio/indonesia-raya-instrumental.mp3
 storage/*
 bootstrap/cache/*
 database/*.sqlite
 database/*.sqlite-*
 database/*.db
+backup-*/
+backups/
 *.sql
 *.sql.gz
 *.zip
@@ -22,7 +25,8 @@ database/*.db
 *.pfx
 *.key
 *.bak
+*.bak-*
+*.backup
 tests
 docs
 README.md
-!public/audio/indonesia-raya-instrumental.mp3

@@ -52,9 +52,18 @@ class DocumentController extends Controller
     public function download(Document $document)
     {
         Access::ensure('view');
-        abort_unless($document->event_period_id===Workspace::period()->id,404);
-        abort_unless(Access::can(auth()->user(),'documents-manage') || $document->uploaded_by===auth()->id() || ($document->division_id !== null && auth()->user()->memberships()->where('event_period_id',Workspace::period()->id)->where('is_active',true)->where('division_id',$document->division_id)->exists()),403);
-        abort_unless(Storage::disk('local')->exists($document->file_path),404);
-        return Storage::disk('local')->download($document->file_path,$document->original_name);
+        $period = Workspace::period();
+        abort_unless($document->event_period_id === $period->id, 404);
+        abort_unless(Access::can(auth()->user(),'documents-manage') || $document->uploaded_by===auth()->id() || ($document->division_id !== null && Access::memberships(auth()->user(), $period)->contains('division_id', $document->division_id)), 403);
+        abort_unless(
+            str_starts_with($document->file_path, 'private/documents/'.$period->id.'/')
+            && !str_contains($document->file_path, '..'),
+            404
+        );
+        abort_unless(Storage::disk('local')->exists($document->file_path), 404);
+        return Storage::disk('local')->download($document->file_path, $document->original_name, [
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control' => 'private, no-store, max-age=0',
+        ]);
     }
 }

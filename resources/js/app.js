@@ -17,7 +17,7 @@ import {
   Settings, ShieldAlert, Trash2, Trophy, CircleUser, Users, Wallet, X,
   GraduationCap, HeartHandshake, ImageOff, BadgeCheck, Camera, Clock,
   Eye, IdCard, Inbox, KeyRound, LockKeyhole, MapPin, Save, Shield,
-  ShieldCheck, Upload, UsersRound, ClipboardList, Music2, Play, Pause,
+  ShieldCheck, Upload, UsersRound, ClipboardList, Music2,
 } from 'lucide';
 
 const icons = {
@@ -34,7 +34,7 @@ const icons = {
   UserCircle: CircleUser, Users, Wallet, X, GraduationCap,
   HeartHandshake, ImageOff, BadgeCheck, Camera, Clock, Eye, IdCard,
   Inbox, KeyRound, LockKeyhole, MapPin, Save, Shield, ShieldCheck,
-  Upload, UsersRound, ClipboardList, Music2, Play, Pause,
+  Upload, UsersRound, ClipboardList, Music2,
 };
 import './public-navigation.js';
 import './public-audio.js';
@@ -100,9 +100,9 @@ function rt03InitDepth(root = document) {
   }
 }
 
-// Keep reveal animations working after content-only public navigation.
+// Keep reveal animations working after content-only navigation.
 // Old SplitText observers and ScrollTriggers are disposed before the swap.
-const rt03PublicSplits = new Set();
+const rt03ActiveSplits = new Set();
 function rt03AnimateReveals(root = document, fast = false) {
   if (reduceMotion || !root) return;
   rt03InitDepth(root);
@@ -122,7 +122,7 @@ function rt03AnimateReveals(root = document, fast = false) {
         });
       },
     });
-    if (document.body.classList.contains('public-body')) rt03PublicSplits.add(split);
+    rt03ActiveSplits.add(split);
   });
   root.querySelectorAll('[data-reveal]').forEach(el => {
     if (el.dataset.rt03Animated) return;
@@ -171,8 +171,8 @@ if (document.body.classList.contains('public-body')) {
   document.addEventListener('rt03:public:before-swap', () => {
     if (reduceMotion) return;
     ScrollTrigger.getAll().forEach(trigger => trigger.kill());
-    rt03PublicSplits.forEach(split => split.revert());
-    rt03PublicSplits.clear();
+    rt03ActiveSplits.forEach(split => split.revert());
+    rt03ActiveSplits.clear();
   });
 
   document.addEventListener('rt03:public:after-swap', () => {
@@ -188,12 +188,22 @@ if (document.body.classList.contains('public-body')) {
 const slides = Array.from(document.querySelectorAll('[data-login-slide]'));
 if (slides.length > 1 && !reduceMotion) {
   let current = 0;
-  setInterval(() => {
+  const slideTimer = setInterval(() => {
     slides[current].classList.remove('active');
     current = (current + 1) % slides.length;
     slides[current].classList.add('active');
   }, 5000);
+  window.addEventListener('pagehide', () => clearInterval(slideTimer), { once: true });
 }
+
+// CSP-safe fallback when a private avatar image fails to load: remove the <img>
+// so the underlying initial badge remains visible without inline onerror.
+document.addEventListener('error', event => {
+  const target = event.target;
+  if (target instanceof HTMLImageElement && target.classList.contains('rt03-account-avatar__image')) {
+    target.remove();
+  }
+}, true);
 
 // Mobile navigation.
 const mobileButton = document.querySelector('[data-mobile-menu]');
@@ -325,17 +335,21 @@ window.addEventListener('pagehide', rt03ClearAvatarObjectUrl);
 document.addEventListener('rt03:workspace:before-swap', () => {
   rt03ClearAvatarObjectUrl();
   if (!reduceMotion) {
-    // Discard ScrollTriggers for the detached page. Without this, visiting
-    // many menus accumulates listeners and forces repeated layout work.
+    // Discard ScrollTriggers and SplitText for the detached page. Without this,
+    // visiting many menus accumulates listeners and forces repeated layout work.
     ScrollTrigger.getAll().forEach(trigger => trigger.kill());
+    rt03ActiveSplits.forEach(split => split.revert());
+    rt03ActiveSplits.clear();
   }
 });
 document.addEventListener('rt03:workspace:after-swap', () => {
   activateIcons();
   rt03InitWorkspaceForms();
-  document.querySelectorAll('form[data-rt03-confirm] button[type="submit"]').forEach(button => {
-    button.disabled = false;
-  });
+  if (rt03ConfirmDialog && typeof rt03ConfirmDialog.showModal === 'function') {
+    document.querySelectorAll('form[data-rt03-confirm] button[type="submit"]').forEach(button => {
+      button.disabled = false;
+    });
+  }
   if (!reduceMotion) {
     rt03AnimateReveals(document.querySelector('.app-main > main.page-content'), true);
     ScrollTrigger.refresh();

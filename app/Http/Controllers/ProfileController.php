@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Support\{Access, Workspace};
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 
 class ProfileController extends Controller
 {
@@ -14,8 +15,7 @@ class ProfileController extends Controller
 
         $period = Workspace::period();
         $user = auth()->user();
-        $memberships = $user->memberships()->with('division')
-            ->where('event_period_id', $period->id)->where('is_active', true)->get();
+        $memberships = Access::memberships($user, $period);
 
         return view('panitia.profile', compact('period', 'user', 'memberships'));
     }
@@ -44,7 +44,10 @@ class ProfileController extends Controller
             'password' => ['required', 'string', 'min:8', 'confirmed'],
         ]);
 
-        auth()->user()->update(['password' => $data['password']]);
+        auth()->user()->forceFill([
+            'password' => $data['password'],
+            'remember_token' => Str::random(60),
+        ])->save();
         Workspace::log('password.changed', 'Pengguna mengganti kata sandi');
         $request->session()->regenerate();
 

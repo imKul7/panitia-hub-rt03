@@ -4,6 +4,6 @@
     @if($user->avatar_path)
         <img class="rt03-account-avatar__image"
              src="{{ route('profile.photo', ['v' => $user->updated_at?->timestamp ?? 0]) }}"
-             alt="" loading="lazy" onerror="this.remove()">
+             alt="" loading="lazy" decoding="async">
     @endif
 </span>

@@ -14,9 +14,9 @@ class PrizeController extends Controller
     {
         Access::ensure('view');
         $period=Workspace::period();
-        $prizes=Prize::where('event_period_id',$period->id)->latest()->paginate(20);
+        $prizes=Prize::withExists('distributions')->where('event_period_id',$period->id)->latest()->paginate(20);
         $competitions=Competition::where('event_period_id',$period->id)->get();
-        $distributions=PrizeDistribution::whereHas('prize',fn($q)=>$q->where('event_period_id',$period->id))->latest()->take(20)->get();
+        $distributions=PrizeDistribution::with('prize')->whereHas('prize',fn($q)=>$q->where('event_period_id',$period->id))->latest()->take(20)->get();
         return view('panitia.prizes',compact('period','prizes','competitions','distributions'));
     }
 

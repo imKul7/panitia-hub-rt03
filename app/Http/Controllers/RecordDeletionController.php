@@ -89,7 +89,12 @@ final class RecordDeletionController extends Controller
         $filePath = in_array($resource, ['gallery', 'documents'], true) ? $record->file_path : null;
         if ($filePath !== null) {
             $directory = $resource === 'gallery' ? 'gallery' : 'documents';
-            abort_unless(str_starts_with($filePath, 'private/'.$directory.'/'.$period->id.'/'), 422, 'Lokasi file tidak valid.');
+            abort_unless(
+                str_starts_with($filePath, 'private/'.$directory.'/'.$period->id.'/')
+                && !str_contains($filePath, '..'),
+                422,
+                'Lokasi file tidak valid.'
+            );
         }
 
         DB::transaction(function () use ($record, $resource): void {
