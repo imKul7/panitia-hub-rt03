@@ -24,8 +24,39 @@ return Application::configure(basePath: dirname(__DIR__))
                 headers: Request::HEADER_X_FORWARDED_PROTO,
             );
         }
+
+        // Wait cleanly on safe GET/HEAD reads when Railway Free MySQL wakes from sleep,
+        // before StartSession or controllers touch the database.
+        $middleware->prependToGroup('web', \App\Http\Middleware\EnsureDatabaseReady::class);
     })
     ->withExceptions(function (Exceptions $exceptions) {
+        // Render branded HTTP 503 (never 500 or raw SQL/stack trace) when database is
+        // transiently waking up from sleep mid-request.
+        $exceptions->render(function (\Throwable $exception, Request $request) {
+            if (! \App\Support\DatabaseReadiness::isTransientConnectionError($exception)) {
+                return null;
+            }
+
+            $retryAfter = max(2, (int) config('database.retry_after_seconds', 5));
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'message' => 'Layanan sedang menyiapkan koneksi database. Silakan coba lagi sebentar lagi.',
+                ], 503, [
+                    'Retry-After' => (string) $retryAfter,
+                    'Cache-Control' => 'no-store, private',
+                ]);
+            }
+
+            return response()->view('errors.service-warming', [
+                'retryAfter' => $retryAfter,
+                'isWriteAttempt' => ! in_array($request->method(), ['GET', 'HEAD'], true),
+            ], 503, [
+                'Retry-After' => (string) $retryAfter,
+                'Cache-Control' => 'no-store, private',
+                'X-Content-Type-Options' => 'nosniff',
+            ]);
+        });
+
         // Known workspace HTTP failures should use our branded UI even when
         // APP_DEBUG is enabled locally. JSON and validation redirects retain
         // Laravel's native behavior; exception details stay in server logs.
