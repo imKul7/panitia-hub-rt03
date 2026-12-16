@@ -64,7 +64,8 @@ return [
             'engine' => null,
             'options' => extension_loaded('pdo_mysql') ? array_filter([
                 PDO::MYSQL_ATTR_SSL_CA => env('MYSQL_ATTR_SSL_CA'),
-            ]) : [],
+                PDO::ATTR_TIMEOUT => max(1, (int) env('RT03_DB_CONNECT_TIMEOUT_SECONDS', 3)),
+            ], static fn ($value) => $value !== null && $value !== '') : [],
         ],
 
         'mariadb' => [
@@ -84,7 +85,8 @@ return [
             'engine' => null,
             'options' => extension_loaded('pdo_mysql') ? array_filter([
                 PDO::MYSQL_ATTR_SSL_CA => env('MYSQL_ATTR_SSL_CA'),
-            ]) : [],
+                PDO::ATTR_TIMEOUT => max(1, (int) env('RT03_DB_CONNECT_TIMEOUT_SECONDS', 3)),
+            ], static fn ($value) => $value !== null && $value !== '') : [],
         ],
 
         'pgsql' => [

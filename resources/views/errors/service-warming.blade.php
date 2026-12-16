@@ -27,17 +27,26 @@
 <body>
   <main class="card" role="main">
     <span class="badge">PANITIA HUB · RT 03</span>
-    <h1>Sedang menyiapkan layanan</h1>
+    <h1>{{ !empty($isWriteAttempt) && ($writePhase ?? null) === 'in_progress' ? 'Koneksi terputus saat memproses' : 'Sedang menyiapkan layanan' }}</h1>
     <p>
-      @if(!empty($isWriteAttempt))
-        Server sedang mempersiapkan koneksi database. Data Anda belum dikirimkan agar tidak terjadi duplikasi. Silakan kembali dan coba kirim ulang sebentar lagi.
+      @if(!empty($isWriteAttempt) && ($writePhase ?? null) === 'in_progress')
+        Status penyimpanan belum dapat dipastikan. Periksa kembali riwayat data sebelum mengirim ulang.
+      @elseif(!empty($isWriteAttempt))
+        Server sedang mempersiapkan koneksi database sebelum penyimpanan dijalankan. Silakan kembali dan coba kirim ulang sebentar lagi.
       @else
         Server sedang mempersiapkan koneksi. Silakan tunggu sebentar lalu muat ulang halaman ini.
       @endif
     </p>
     <div class="actions">
-      <a href="{{ request()->fullUrl() }}" class="btn btn-red">Coba Lagi</a>
-      <a href="/" class="btn btn-outline">Ke Beranda</a>
+      @if(!empty($isWriteAttempt))
+        <a href="{{ $safeReturn['url'] ?? '/' }}" class="btn btn-red">{{ $safeReturn['label'] ?? 'Kembali ke Halaman Sebelumnya' }}</a>
+        @if(($safeReturn['secondary_url'] ?? '/') !== ($safeReturn['url'] ?? '/'))
+          <a href="{{ $safeReturn['secondary_url'] ?? '/' }}" class="btn btn-outline">{{ $safeReturn['secondary_label'] ?? 'Ke Beranda' }}</a>
+        @endif
+      @else
+        <a href="{{ request()->fullUrl() }}" class="btn btn-red">Coba Lagi</a>
+        <a href="/" class="btn btn-outline">Ke Beranda</a>
+      @endif
     </div>
     <div class="foot">BERSAMA · BERGERAK · BERKARYA</div>
   </main>

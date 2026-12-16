@@ -43,9 +43,14 @@ class EnsureDatabaseReady
                 ]);
             }
 
+            $isWrite = ! $isSafeRead;
+            $safeTarget = $isWrite ? DatabaseReadiness::safeReturnTarget($request, 'before_submit') : null;
+
             return response()->view('errors.service-warming', [
                 'retryAfter' => $retryAfter,
-                'isWriteAttempt' => ! $isSafeRead,
+                'isWriteAttempt' => $isWrite,
+                'writePhase' => $isWrite ? 'before_submit' : null,
+                'safeReturn' => $safeTarget,
             ], 503, [
                 'Retry-After' => (string) $retryAfter,
                 'Cache-Control' => 'no-store, private',

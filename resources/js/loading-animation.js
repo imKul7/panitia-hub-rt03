@@ -32,6 +32,9 @@ if (overlay) {
     waiting = null;
     linkFallback = null;
     overlay.hidden = true;
+    document.querySelectorAll?.('form[data-rt03-submitting]').forEach(f => {
+      delete f.dataset.rt03Submitting;
+    });
   }
 
   function begin(text = 'Membuka halaman…', delayMs = 150, fromLink = false) {
@@ -68,7 +71,15 @@ if (overlay) {
     if (form.matches('[data-rt03-confirm]') && form.dataset.rt03Confirmed !== '1') return;
     if (form.matches('[data-rt03-download], [data-rt03-no-loading]')) return;
     if (form.target && form.target !== '_self') return;
-    begin(form.method.toLowerCase() === 'get' ? 'Membuka halaman…' : 'Memproses permintaan…', 140);
+    const isMutating = form.method.toLowerCase() !== 'get';
+    if (isMutating) {
+      if (form.dataset.rt03Submitting === '1') {
+        event.preventDefault?.();
+        return;
+      }
+      form.dataset.rt03Submitting = '1';
+    }
+    begin(isMutating ? 'Memproses permintaan…' : 'Membuka halaman…', 140);
   });
 
   // Only normal same-origin navigations not intercepted by the fast routers.

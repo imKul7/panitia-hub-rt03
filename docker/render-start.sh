@@ -56,6 +56,8 @@ if [ "$RUNTIME_MODE" = "production" ]; then
     php artisan panitia:preflight-storage $PREFLIGHT_FLAGS --no-interaction
 
     # Bounded database readiness wait on container boot (handles Railway Free MySQL waking ~5-7s after app).
+    # Transient sleeping timeouts exit 0 with a warning so runtime 503 middleware can serve warming requests;
+    # permanent configuration errors (e.g. Access denied / Unknown database) throw and fail closed immediately.
     DB_BOOT_WAIT="${RT03_DB_BOOT_WAIT_SECONDS:-20}"
     php -r '
         $max = max(1, (int) ($argv[1] ?? 20));
@@ -64,9 +66,9 @@ if [ "$RUNTIME_MODE" = "production" ]; then
         $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
         $res = App\Support\DatabaseReadiness::waitUntilReady($max * 1000);
         if (!$res["ready"]) {
-            fwrite(STDERR, "PANITIA HUB warning: database not yet ready after {$max}s boot wait; runtime 503 readiness middleware will handle warming requests.\n");
+            fwrite(STDERR, "PANITIA HUB warning: database not yet ready after {$res[\"elapsed_ms\"]}ms boot wait (budget {$max}s); runtime 503 readiness middleware will handle warming requests.\n");
         }
-    ' "$DB_BOOT_WAIT" || true
+    ' "$DB_BOOT_WAIT"
 
     # Production never runs db:seed, migrate:fresh, or reset commands automatically.
     if [ "${RT03_AUTO_MIGRATE:-false}" = "true" ]; then

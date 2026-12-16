@@ -172,3 +172,14 @@ test('POST form submissions still show progress unless explicitly marked downloa
   h.emit('window', 'pageshow');
   assert.equal(h.overlay.hidden, true);
 });
+
+test('double-click submit on a mutating form is suppressed while first submission is in flight', () => {
+  const h = createHarness();
+  const form = new h.FakeForm();
+  let secondPrevented = false;
+  h.emit('document', 'submit', { target: form, defaultPrevented: false, preventDefault() { secondPrevented = true; } });
+  assert.equal(secondPrevented, false);
+  assert.equal(form.dataset.rt03Submitting, '1');
+  h.emit('document', 'submit', { target: form, defaultPrevented: false, preventDefault() { secondPrevented = true; } });
+  assert.equal(secondPrevented, true);
+});

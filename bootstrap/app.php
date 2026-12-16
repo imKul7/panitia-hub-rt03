@@ -38,18 +38,28 @@ return Application::configure(basePath: dirname(__DIR__))
             }
 
             $retryAfter = max(2, (int) config('database.retry_after_seconds', 5));
+            $isWrite = ! in_array($request->method(), ['GET', 'HEAD'], true);
+
             if ($request->expectsJson()) {
                 return response()->json([
-                    'message' => 'Layanan sedang menyiapkan koneksi database. Silakan coba lagi sebentar lagi.',
+                    'message' => $isWrite
+                        ? 'Status penyimpanan belum dapat dipastikan. Periksa kembali riwayat data sebelum mengirim ulang.'
+                        : 'Layanan sedang menyiapkan koneksi database. Silakan coba lagi sebentar lagi.',
                 ], 503, [
                     'Retry-After' => (string) $retryAfter,
                     'Cache-Control' => 'no-store, private',
                 ]);
             }
 
+            $safeTarget = $isWrite
+                ? \App\Support\DatabaseReadiness::safeReturnTarget($request, 'in_progress')
+                : null;
+
             return response()->view('errors.service-warming', [
                 'retryAfter' => $retryAfter,
-                'isWriteAttempt' => ! in_array($request->method(), ['GET', 'HEAD'], true),
+                'isWriteAttempt' => $isWrite,
+                'writePhase' => $isWrite ? 'in_progress' : null,
+                'safeReturn' => $safeTarget,
             ], 503, [
                 'Retry-After' => (string) $retryAfter,
                 'Cache-Control' => 'no-store, private',
