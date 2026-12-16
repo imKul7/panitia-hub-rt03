@@ -136,7 +136,7 @@ test('autoplay rejection prompts and the first trusted interaction starts music'
   await h.flush();
   assert.equal(h.audio.paused, true);
   assert.equal(h.wrappers[1].classes.has('is-awaiting-gesture'), true);
-  assert.match(h.wrappers[0].status.textContent, /autoplay/);
+  assert.match(h.wrappers[0].status.textContent, /Ketuk Putar/);
   h.dispatch('pointerdown');
   await h.flush();
   assert.equal(h.audio.playCalls, 2);

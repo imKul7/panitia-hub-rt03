@@ -59,3 +59,5 @@ yarn-error.log
 /public/images/rt03/*
 !/public/images/rt03/README-FOTO.txt
 !/public/images/rt03/.gitkeep
+!/public/images/rt03/optimized/
+!/public/images/rt03/optimized/*.webp
