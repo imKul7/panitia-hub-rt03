@@ -3,10 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Models\{FinancialTransaction, ExpenseRequest, Division};
-use App\Support\{Access, Workspace};
+use App\Support\{Access, PrivateStorage, Workspace};
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\DB;
 
 class FinanceController extends Controller
@@ -37,7 +36,7 @@ class FinanceController extends Controller
             'proof'=>['nullable','file','mimes:pdf,jpg,jpeg,png','max:5120'],
         ]);
         $file=$request->file('proof');
-        $path=$file?->store('private/finance/'.$period->id, 'local');
+        $path=$file?->store('private/finance/'.$period->id, PrivateStorage::diskName());
         if ($file && !$path) abort(500, 'Bukti transaksi gagal disimpan.');
         unset($data['proof']);
         try {
@@ -47,7 +46,7 @@ class FinanceController extends Controller
                 return $transaction;
             });
         } catch (\Throwable $error) {
-            if ($path) Storage::disk('local')->delete($path);
+            if ($path) PrivateStorage::disk()->delete($path);
             throw $error;
         }
         return back()->with('success','Transaksi tersimpan. Koreksi transaksi harus melalui prosedur audit, bukan hapus langsung.');
@@ -103,8 +102,8 @@ class FinanceController extends Controller
             && !str_contains($transaction->proof_file, '..'),
             404
         );
-        abort_unless(Storage::disk('local')->exists($transaction->proof_file), 404);
-        return Storage::disk('local')->download($transaction->proof_file, $transaction->proof_name ?: 'bukti', [
+        abort_unless(PrivateStorage::disk()->exists($transaction->proof_file), 404);
+        return PrivateStorage::disk()->download($transaction->proof_file, $transaction->proof_name ?: 'bukti', [
             'X-Content-Type-Options' => 'nosniff',
             'Cache-Control' => 'private, no-store, max-age=0',
         ]);

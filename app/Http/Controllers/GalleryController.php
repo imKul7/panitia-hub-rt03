@@ -4,9 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Models\GalleryItem;
 use App\Support\PublicPeriod;
-use App\Support\{Access,Workspace};
+use App\Support\{Access, PrivateStorage, Workspace};
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
 
 class GalleryController extends Controller
 {
@@ -28,7 +27,7 @@ class GalleryController extends Controller
             'consent_confirmed'=>['accepted'],
         ],['consent_confirmed.accepted'=>'Pastikan foto layak dipublikasikan dan izin penggunaan telah diperoleh.']);
         $file=$request->file('image');
-        $path=$file->store('private/gallery/'.$period->id,'local');
+        $path=$file->store('private/gallery/'.$period->id, PrivateStorage::diskName());
         abort_unless($path, 500, 'Foto gagal disimpan.');
         try {
             $item = \Illuminate\Support\Facades\DB::transaction(function () use ($period, $data, $file, $path, $request): GalleryItem {
@@ -42,7 +41,7 @@ class GalleryController extends Controller
                 return $item;
             });
         } catch (\Throwable $error) {
-            Storage::disk('local')->delete($path);
+            PrivateStorage::disk()->delete($path);
             throw $error;
         }
         return back()->with('success','Foto berhasil disimpan.');
@@ -58,7 +57,7 @@ class GalleryController extends Controller
             && !str_contains($item->file_path, '..'),
             404
         );
-        $disk = Storage::disk('local');
+        $disk = PrivateStorage::disk();
         abort_unless($disk->exists($item->file_path), 404);
         $mime = $disk->mimeType($item->file_path);
         abort_unless(in_array($mime, ['image/jpeg', 'image/png', 'image/webp'], true), 404);

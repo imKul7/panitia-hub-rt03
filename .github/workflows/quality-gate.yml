@@ -85,3 +85,55 @@ jobs:
           php artisan tinker --execute='if (App\Models\User::count() !== 1 || App\Models\User::where("is_super_admin",true)->count() !== 1 || App\Models\EventPeriod::count() !== 1 || App\Models\Division::count() !== 10 || App\Models\SopGuide::count() !== 6 || App\Models\CommitteeMember::count() !== 0 || App\Models\ActivityLog::count() !== 0) { throw new RuntimeException("Disposable SQLite reset failed to clean demo state"); }'
           test -n "$(find storage/rt03-demo-backups -name before-reset.sqlite -size +0c -print -quit)"
           rm -f "$DB_DATABASE"
+
+  mysql-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: rt03_ci_root_password
+          MYSQL_DATABASE: panitia_hub_rt03_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -u root -prt03_ci_root_password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: PHP 8.2 and MySQL extensions
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: mbstring, pdo_mysql, pdo_sqlite, sqlite3, fileinfo, gd
+          coverage: none
+      - name: Create Laravel runtime directories
+        run: mkdir -p storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs storage/app/private storage/app/public
+      - name: Composer dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+      - name: Prepare CI environment for MySQL 8.0
+        run: |
+          cp .env.example .env
+          php artisan key:generate
+      - name: Run full Laravel test suite against MySQL 8.0 strict mode
+        env:
+          APP_ENV: testing
+          RT03_ALLOW_MYSQL_TESTING: '1'
+          DB_CONNECTION: mysql
+          DB_URL: ''
+          DB_HOST: 127.0.0.1
+          DB_PORT: 3306
+          DB_DATABASE: panitia_hub_rt03_test
+          DB_USERNAME: root
+          DB_PASSWORD: rt03_ci_root_password
+        run: |
+          php artisan migrate:fresh --force --no-interaction
+          php artisan migrate:rollback --step=1 --force --no-interaction
+          php artisan migrate --force --no-interaction
+          php -r '$x=file_get_contents("phpunit.xml"); $x=preg_replace("/<env name=\"DB_CONNECTION\"[^>]*>/","<env name=\"DB_CONNECTION\" value=\"mysql\" force=\"true\"/>",$x); $x=preg_replace("/<env name=\"DB_DATABASE\"[^>]*>/","<env name=\"DB_DATABASE\" value=\"panitia_hub_rt03_test\" force=\"true\"/>",$x); file_put_contents("phpunit.mysql.xml",$x);'
+          ./vendor/bin/phpunit -c phpunit.mysql.xml --exclude-group sqlite-only
+          rm -f phpunit.mysql.xml

@@ -2,9 +2,8 @@
 
 namespace App\Http\Controllers;
 
-use App\Support\{Access, Workspace};
+use App\Support\{Access, PrivateStorage, Workspace};
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 class ProfileController extends Controller
@@ -66,7 +65,7 @@ class ProfileController extends Controller
         $path = $user->avatar_path;
         abort_unless($path && $this->isOwnedPhoto($path, $user->id), 404);
 
-        $disk = Storage::disk('local');
+        $disk = PrivateStorage::disk();
         abort_unless($disk->exists($path), 404);
 
         $mime = $disk->mimeType($path);
@@ -96,8 +95,8 @@ class ProfileController extends Controller
         ]);
 
         $user = auth()->user();
-        $disk = Storage::disk('local');
-        $path = $request->file('photo')->store('avatars/'.$user->id, 'local');
+        $disk = PrivateStorage::disk();
+        $path = $request->file('photo')->store('avatars/'.$user->id, PrivateStorage::diskName());
 
         abort_unless($path && $this->isOwnedPhoto($path, $user->id), 500, 'Foto tidak dapat disimpan.');
 
@@ -136,7 +135,7 @@ class ProfileController extends Controller
         $user->update(['avatar_path' => null]);
         if ($this->isOwnedPhoto($oldPath, $user->id)) {
             try {
-                Storage::disk('local')->delete($oldPath);
+                PrivateStorage::disk()->delete($oldPath);
             } catch (\Throwable $error) {
                 report($error);
             }

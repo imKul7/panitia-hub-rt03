@@ -3,10 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Models\{Announcement, CommitteeMember, Competition, CompetitionRegistration, CompetitionResult, DivisionNote, Document, EventSchedule, ExpenseRequest, FinancialTransaction, GalleryItem, Participant, InventoryItem, InventoryMovement, MentorFeedback, Prize, PrizeDistribution, SopGuide, Task, TaskUpdate};
-use App\Support\{Access, Workspace};
+use App\Support\{Access, PrivateStorage, Workspace};
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 
 final class RecordDeletionController extends Controller
 {
@@ -112,8 +111,8 @@ final class RecordDeletionController extends Controller
 
         if ($filePath !== null) {
             try {
-                if (Storage::disk('local')->exists($filePath)
-                    && !Storage::disk('local')->delete($filePath)) {
+                if (PrivateStorage::disk()->exists($filePath)
+                    && !PrivateStorage::disk()->delete($filePath)) {
                     return back()->withErrors(['file' => 'Data berhasil dihapus, tetapi berkas gagal dibersihkan. Hubungi admin.']);
                 }
             } catch (\Throwable $e) {

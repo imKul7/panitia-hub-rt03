@@ -14,7 +14,7 @@ Route::middleware('guest')->group(function() {
 });
 Route::post('/logout',[AuthController::class,'logout'])->middleware('auth')->name('logout');
 
-Route::middleware('auth')->prefix('app')->group(function() {
+Route::middleware(['auth', \App\Http\Middleware\EnsureActiveUser::class])->prefix('app')->group(function() {
     Route::get('/', DashboardController::class)->name('dashboard');
     Route::delete('/records/{resource}/{id}', \App\Http\Controllers\RecordDeletionController::class)->whereNumber('id')->name('records.destroy');
     Route::get('/profil',[ProfileController::class,'index'])->name('profile.index');

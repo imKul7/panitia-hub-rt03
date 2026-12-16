@@ -323,13 +323,20 @@ class PanitiaHubTest extends TestCase
 
     public function test_testing_environment_refuses_to_use_file_based_database(): void
     {
+        $originalDefault=config('database.default');
         $original=config('database.connections.sqlite.database');
         try {
-            config(['database.connections.sqlite.database'=>database_path('database.sqlite')]);
+            config([
+                'database.default'=>'sqlite',
+                'database.connections.sqlite.database'=>database_path('database.sqlite'),
+            ]);
             $this->expectException(\RuntimeException::class);
             (new \App\Providers\AppServiceProvider(app()))->boot();
         } finally {
-            config(['database.connections.sqlite.database'=>$original]);
+            config([
+                'database.default'=>$originalDefault,
+                'database.connections.sqlite.database'=>$original,
+            ]);
         }
     }
 

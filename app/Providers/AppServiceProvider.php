@@ -28,11 +28,21 @@ class AppServiceProvider extends ServiceProvider
         // config cache or local override must never silently bypass isolation.
         if ($this->app->environment('testing')) {
             $connection = config('database.default');
-            $database = config('database.connections.sqlite.database');
-            $url = config('database.connections.sqlite.url');
-            if ($connection !== 'sqlite' || $database !== ':memory:' || filled($url)) {
+            $isIsolatedSqlite = $connection === 'sqlite'
+                && config('database.connections.sqlite.database') === ':memory:'
+                && !filled(config('database.connections.sqlite.url'));
+
+            $mysqlHost = (string) config('database.connections.mysql.host');
+            $mysqlDb = (string) config('database.connections.mysql.database');
+            $isIsolatedMysql = $connection === 'mysql'
+                && env('RT03_ALLOW_MYSQL_TESTING') === '1'
+                && in_array($mysqlHost, ['127.0.0.1', 'localhost'], true)
+                && str_ends_with($mysqlDb, '_test')
+                && !filled(config('database.connections.mysql.url'));
+
+            if (!$isIsolatedSqlite && !$isIsolatedMysql) {
                 throw new \RuntimeException(
-                    'Pengujian diblokir demi keamanan: database testing harus SQLite :memory: dengan DB_URL kosong.'
+                    'Pengujian diblokir demi keamanan: database testing harus SQLite :memory: (DB_URL kosong) atau MySQL *_test lokal yang diizinkan secara eksplisit.'
                 );
             }
         }
