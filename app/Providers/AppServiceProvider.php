@@ -2,6 +2,9 @@
 
 namespace App\Providers;
 
+use Illuminate\Queue\Events\JobProcessing;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -22,6 +25,16 @@ class AppServiceProvider extends ServiceProvider
         // PANITIA HUB uses Indonesian labels for every role and form.
         // Laravel's validator must use the same language, not its default English.
         $this->app->setLocale('id');
+
+        // Prevent background queue workers from mutating DB/files while a
+        // restore is running or while an interrupted restore awaits recovery.
+        Queue::before(function (JobProcessing $event): void {
+            if ($this->app->isDownForMaintenance()
+                || Cache::get('rt03:restore_in_progress') === true
+                || \App\Support\BackupRestoreService::hasUnresolvedRecovery()) {
+                throw new \RuntimeException('Worker diblokir sementara: sistem sedang dalam maintenance atau pemulihan data.');
+            }
+        });
 
         // Fail closed *before* RefreshDatabase can touch a real/local database.
         // phpunit.xml is configured to use sqlite :memory:, but a stale

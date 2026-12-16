@@ -53,6 +53,8 @@ final class RestoreData extends Command
                 Artisan::call('down', ['--retry' => 60]);
                 $enteredMaintenance = true;
             }
+            // Signal any active queue workers to exit cleanly before mutating DB/files.
+            Artisan::call('queue:restart');
 
             $result = $service->restore($path);
             $this->info('Restore selesai: '.$result['tables'].' tabel ('.$result['rows'].' baris) dan '.$result['files'].' berkas privat dipulihkan.');

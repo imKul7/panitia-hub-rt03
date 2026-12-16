@@ -19,6 +19,27 @@ final class PrivateStorage
     }
 
     /**
+     * Persistent, non-public directory for restore journals and pre-restore snapshots.
+     * Uses RT03_PRIVATE_STORAGE_ROOT (mounted Railway Volume) when configured so
+     * recovery metadata survives container crashes or replacements.
+     */
+    public static function recoveryRoot(): string
+    {
+        $configuredRoot = (string) config('filesystems.private_storage_root', '');
+        if ($configuredRoot !== '') {
+            return rtrim($configuredRoot, '/\\').DIRECTORY_SEPARATOR.'.rt03-recovery';
+        }
+
+        return storage_path('app/private/.rt03-recovery');
+    }
+
+    public static function isInternalMetadataPath(string $relativePath): bool
+    {
+        return str_starts_with($relativePath, '.rt03-preflight/')
+            || str_starts_with($relativePath, '.rt03-recovery/');
+    }
+
+    /**
      * Fail-closed preflight verification for persistent private storage.
      *
      * @return array{disk:string,root:?string,probe_ok:bool,mount_verified:bool}

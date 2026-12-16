@@ -392,11 +392,21 @@ final class BackupRestoreService
             throw new RestoreException('Proses restore lain sedang berjalan. Tunggu hingga selesai.');
         }
 
-        $journalDir = storage_path('app/restore-journals');
+        $recoveryRoot = PrivateStorage::recoveryRoot();
+        $journalDir = $recoveryRoot.DIRECTORY_SEPARATOR.'journals';
+        $preSnapshotsRoot = $recoveryRoot.DIRECTORY_SEPARATOR.'pre-restore-snapshots';
         File::ensureDirectoryExists($journalDir, 0700);
+        File::ensureDirectoryExists($preSnapshotsRoot, 0700);
+        @chmod($recoveryRoot, 0700);
+        @chmod($journalDir, 0700);
+        @chmod($preSnapshotsRoot, 0700);
+
         $restoreId = 'restore-'.now()->format('Ymd-His').'-'.bin2hex(random_bytes(4));
         $journalPath = $journalDir.DIRECTORY_SEPARATOR.$restoreId.'.json';
-        $preRestoreDir = storage_path('app/pre-restore-snapshots'.DIRECTORY_SEPARATOR.'rt03-pre-'.$restoreId);
+        $preRestoreDir = $preSnapshotsRoot.DIRECTORY_SEPARATOR.'rt03-pre-'.$restoreId;
+
+        Cache::put('rt03:restore_in_progress', true, 600);
+        $keepRecoveryFlag = false;
 
         $writeJournal = function (string $status, array $extra = []) use ($journalPath, $restoreId, $backupDir, $preRestoreDir): void {
             $payload = array_merge([
@@ -442,9 +452,11 @@ final class BackupRestoreService
             }
             $disk->delete($probe);
 
-            // 3. Capture encrypted pre-restore snapshot of current live state for compensating rollback.
+            // 3. Capture encrypted pre-restore snapshot of current live state on persistent
+            // recovery storage (and mirror to external backup disk when configured).
             $writeJournal('pre_backup_running');
-            $this->backup($preRestoreDir, $encryptionKey);
+            $externalDisk = (string) config('filesystems.backup_disk', '');
+            $this->backup($preRestoreDir, $encryptionKey, $externalDisk !== '' ? $externalDisk : null);
             $writeJournal('pre_backup_done');
 
             // 4. Phase A: Atomic database transaction.
@@ -490,7 +502,7 @@ final class BackupRestoreService
                 // Remove obsolete private files not present in the restored snapshot.
                 $targetLookup = array_flip($targetFilePaths);
                 foreach ($disk->allFiles() as $existingPath) {
-                    if (str_starts_with($existingPath, '.rt03-preflight/')) {
+                    if (PrivateStorage::isInternalMetadataPath($existingPath)) {
                         continue;
                     }
                     if (!isset($targetLookup[$existingPath])) {
@@ -514,6 +526,7 @@ final class BackupRestoreService
                 } catch (RestoreException $re) {
                     throw $re;
                 } catch (\Throwable $compensationError) {
+                    $keepRecoveryFlag = true;
                     $writeJournal('requires_manual_recovery', [
                         'file_error' => $fileError->getMessage(),
                         'compensation_error' => $compensationError->getMessage(),
@@ -535,6 +548,9 @@ final class BackupRestoreService
                 'files' => $restoredFiles,
             ]);
 
+            // Mark any prior interrupted journals as resolved once a clean restore finishes.
+            $this->markPriorInterruptedJournalsResolved($restoreId);
+
             Workspace::forgetPeriodCache();
             Access::forgetMembershipsCache();
 
@@ -546,7 +562,66 @@ final class BackupRestoreService
                 'pre_restore_snapshot' => $preRestoreDir,
             ];
         } finally {
+            if (!$keepRecoveryFlag) {
+                Cache::forget('rt03:restore_in_progress');
+            }
             $lock->release();
+        }
+    }
+
+    /**
+     * Detect restore journals left in a post-DB-commit interrupted or unresolved state
+     * (e.g., container killed/restarted mid-file-promotion).
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public static function unresolvedRecoveryJournals(): array
+    {
+        $journalDir = PrivateStorage::recoveryRoot().DIRECTORY_SEPARATOR.'journals';
+        if (!File::isDirectory($journalDir)) {
+            return [];
+        }
+
+        $blockingStatuses = [
+            'db_committed',
+            'files_promoting',
+            'files_failed_compensating',
+            'requires_manual_recovery',
+        ];
+
+        $unresolved = [];
+        foreach (File::files($journalDir) as $file) {
+            if ($file->getExtension() !== 'json') {
+                continue;
+            }
+            $decoded = json_decode((string) File::get($file->getPathname()), true);
+            if (is_array($decoded) && in_array($decoded['status'] ?? '', $blockingStatuses, true)) {
+                $decoded['journal_path'] = $file->getPathname();
+                $unresolved[] = $decoded;
+            }
+        }
+
+        return $unresolved;
+    }
+
+    public static function hasUnresolvedRecovery(): bool
+    {
+        return self::unresolvedRecoveryJournals() !== [];
+    }
+
+    private function markPriorInterruptedJournalsResolved(string $resolvedByRestoreId): void
+    {
+        foreach (self::unresolvedRecoveryJournals() as $journal) {
+            $path = (string) ($journal['journal_path'] ?? '');
+            if ($path === '' || !File::isFile($path)) {
+                continue;
+            }
+            unset($journal['journal_path']);
+            $journal['status'] = 'resolved_by_manual_recovery';
+            $journal['resolved_by'] = $resolvedByRestoreId;
+            $journal['resolved_at'] = now()->toIso8601String();
+            File::put($path, json_encode($journal, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+            @chmod($path, 0600);
         }
     }
 
@@ -719,7 +794,7 @@ final class BackupRestoreService
 
         $origLookup = array_flip($originalPaths);
         foreach ($disk->allFiles() as $existingPath) {
-            if (str_starts_with($existingPath, '.rt03-preflight/')) {
+            if (PrivateStorage::isInternalMetadataPath($existingPath)) {
                 continue;
             }
             if (!isset($origLookup[$existingPath])) {

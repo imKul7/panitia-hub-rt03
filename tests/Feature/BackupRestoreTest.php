@@ -445,6 +445,102 @@ class BackupRestoreTest extends TestCase
         }
     }
 
+    public function test_interrupted_restore_after_db_commit_survives_restart_blocks_writes_and_recovers_manually(): void
+    {
+        Storage::fake('local');
+        $this->seed(DatabaseSeeder::class);
+        $period = EventPeriod::where('status', 'active')->firstOrFail();
+
+        $admin = User::create([
+            'name' => 'Admin Crash Recovery',
+            'email' => 'crash-admin@example.test',
+            'password' => 'PasswordAman123',
+            'is_super_admin' => true,
+            'is_active' => true,
+        ]);
+
+        $docPath = 'private/documents/'.$period->id.'/crash-doc.pdf';
+        Storage::disk('local')->put($docPath, 'CRASH-DOC-PRE-RESTORE');
+        Document::create([
+            'event_period_id' => $period->id,
+            'uploaded_by' => $admin->id,
+            'title' => 'Dokumen Sebelum Crash',
+            'document_type' => 'surat',
+            'file_path' => $docPath,
+            'original_name' => 'crash-doc.pdf',
+        ]);
+
+        // Simulate persistent Railway Volume mounted outside container /app.
+        $persistentRoot = dirname(base_path()).DIRECTORY_SEPARATOR.'rt03-sim-vol-'.uniqid();
+        File::ensureDirectoryExists($persistentRoot, 0700);
+        config(['filesystems.private_storage_root' => $persistentRoot]);
+
+        $service = app(BackupRestoreService::class);
+        $preSnapshotDir = $persistentRoot.DIRECTORY_SEPARATOR.'.rt03-recovery'.DIRECTORY_SEPARATOR.'pre-restore-snapshots'.DIRECTORY_SEPARATOR.'rt03-pre-crash-001';
+        $journalDir = $persistentRoot.DIRECTORY_SEPARATOR.'.rt03-recovery'.DIRECTORY_SEPARATOR.'journals';
+        $journalFile = $journalDir.DIRECTORY_SEPARATOR.'restore-crash-001.json';
+        $manualResult = null;
+
+        try {
+            // 1. Pre-restore snapshot captured on persistent volume before crash.
+            $service->backup($preSnapshotDir, $this->testKey);
+
+            // 2. Simulate hard process kill AFTER DB commit & partial file overwrite:
+            //    DB and file drifted, and persistent journal was left in 'files_promoting'.
+            Document::where('title', 'Dokumen Sebelum Crash')->delete();
+            Storage::disk('local')->put($docPath, 'CORRUPT-PARTIAL-FILE');
+            File::ensureDirectoryExists($journalDir, 0700);
+            File::put($journalFile, json_encode([
+                'restore_id' => 'restore-crash-001',
+                'pre_restore_snapshot' => $preSnapshotDir,
+                'status' => 'files_promoting',
+                'updated_at' => now()->toIso8601String(),
+            ], JSON_PRETTY_PRINT));
+
+            // 3. Simulate container restart: in-memory cache/locks cleared, but persistent
+            //    volume journal still exists -> application MUST detect unresolved recovery
+            //    and block all write requests with 503.
+            \Illuminate\Support\Facades\Cache::flush();
+            $this->assertTrue(BackupRestoreService::hasUnresolvedRecovery());
+            $this->actingAs($admin)
+                ->post(route('announcements.store'), [
+                    'title' => 'Diblokir Saat Recovery',
+                    'category' => 'umum',
+                    'status' => 'draft',
+                    'content' => 'Tidak boleh tersimpan',
+                ])
+                ->assertStatus(503);
+            $this->assertDatabaseMissing('announcements', ['title' => 'Diblokir Saat Recovery']);
+
+            // 4. Operator runs manual recovery from persisted pre-restore snapshot.
+            $manualResult = $service->restore($preSnapshotDir, $this->testKey);
+
+            // 5. Verify DB, file, and prior interrupted journal are all cleanly recovered,
+            //    and normal writes are unblocked again.
+            $this->assertFalse(BackupRestoreService::hasUnresolvedRecovery());
+            $resolvedJournal = json_decode(File::get($journalFile), true, 512, JSON_THROW_ON_ERROR);
+            $this->assertSame('resolved_by_manual_recovery', $resolvedJournal['status']);
+            $this->assertDatabaseHas('documents', ['title' => 'Dokumen Sebelum Crash']);
+            $this->assertSame('CRASH-DOC-PRE-RESTORE', Storage::disk('local')->get($docPath));
+
+            $this->actingAs($admin)
+                ->post(route('announcements.store'), [
+                    'title' => 'Boleh Setelah Recovery',
+                    'category' => 'umum',
+                    'status' => 'draft',
+                    'content' => 'Normal kembali',
+                ])
+                ->assertRedirect();
+            $this->assertDatabaseHas('announcements', ['title' => 'Boleh Setelah Recovery']);
+        } finally {
+            config(['filesystems.private_storage_root' => '']);
+            File::deleteDirectory($persistentRoot);
+            if ($manualResult && File::isDirectory($manualResult['pre_restore_snapshot'])) {
+                File::deleteDirectory($manualResult['pre_restore_snapshot']);
+            }
+        }
+    }
+
     public function test_backup_refuses_public_directory_and_missing_encryption_key(): void
     {
         $service = app(BackupRestoreService::class);
