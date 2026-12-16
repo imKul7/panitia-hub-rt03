@@ -3,7 +3,9 @@
 namespace App\Console\Commands;
 
 use App\Support\BackupRestoreService;
+use App\Support\RestoreException;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\File;
 
 final class RestoreData extends Command
@@ -14,13 +16,15 @@ final class RestoreData extends Command
         {--verify-only : Hanya verifikasi autentikasi HMAC, dekripsi GCM, checksum, dan skema}
         {--confirm= : Wajib isi RESTORE-RT03-VERIFIED untuk eksekusi restore}';
 
-    protected $description = 'Verifikasi atau pulihkan database & berkas privat RT 03 secara atomik dari backup terenkripsi';
+    protected $description = 'Verifikasi atau pulihkan database & berkas privat RT 03 dengan maintenance mode, pre-snapshot, dan compensating recovery';
 
     public function handle(BackupRestoreService $service): int
     {
         $path = (string) $this->argument('path');
         $fromDisk = (string) ($this->option('from-disk') ?: '');
         $tempDownloadDir = null;
+        $enteredMaintenance = false;
+        $keepMaintenanceOn = false;
 
         try {
             if ($fromDisk !== '') {
@@ -45,14 +49,45 @@ final class RestoreData extends Command
                 return self::FAILURE;
             }
 
+            if (!app()->isDownForMaintenance()) {
+                Artisan::call('down', ['--retry' => 60]);
+                $enteredMaintenance = true;
+            }
+
             $result = $service->restore($path);
-            $this->info('Restore atomik selesai: '.$result['tables'].' tabel ('.$result['rows'].' baris) dan '.$result['files'].' berkas privat dipulihkan.');
+            $this->info('Restore selesai: '.$result['tables'].' tabel ('.$result['rows'].' baris) dan '.$result['files'].' berkas privat dipulihkan.');
+            $this->line('  Jurnal audit       : '.$result['journal_path']);
+            $this->line('  Snapshot pra-restore: '.$result['pre_restore_snapshot']);
 
             return self::SUCCESS;
+        } catch (RestoreException $e) {
+            $statusLabel = match ($e->recoveryState) {
+                RestoreException::STATE_UNTOUCHED => 'Database & file belum disentuh',
+                RestoreException::STATE_DB_ROLLED_BACK => 'Transaksi DB di-rollback, file belum disentuh',
+                RestoreException::STATE_COMPENSATED_ROLLED_BACK => 'Gagal saat promosi file pasca-DB commit; compensating rollback DB & file BERHASIL',
+                RestoreException::STATE_INCONSISTENT_REQUIRES_RECOVERY => 'KRITIS — DB sudah commit, promosi file & rollback gagal; MAINTENANCE MODE TETAP AKTIF',
+                default => $e->recoveryState,
+            };
+
+            if ($e->recoveryState === RestoreException::STATE_INCONSISTENT_REQUIRES_RECOVERY) {
+                $keepMaintenanceOn = true;
+            }
+
+            $this->error('Restore GAGAL ['.$statusLabel.']: '.$e->getMessage());
+            if ($e->journalPath) {
+                $this->line('  Jurnal audit       : '.$e->journalPath);
+            }
+            if ($e->preRestoreSnapshotPath) {
+                $this->line('  Snapshot pra-restore: '.$e->preRestoreSnapshotPath);
+            }
+            return self::FAILURE;
         } catch (\Throwable $e) {
-            $this->error('Restore GAGAL (database tidak diubah / di-rollback): '.$e->getMessage());
+            $this->error('Restore GAGAL sebelum proses pemulihan dijalankan: '.$e->getMessage());
             return self::FAILURE;
         } finally {
+            if ($enteredMaintenance && !$keepMaintenanceOn) {
+                Artisan::call('up');
+            }
             if ($tempDownloadDir !== null && File::isDirectory($tempDownloadDir)) {
                 File::deleteDirectory($tempDownloadDir);
             }

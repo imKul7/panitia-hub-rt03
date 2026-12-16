@@ -1,6 +1,28 @@
 #!/bin/sh
 set -eu
 
+# Least-privilege startup bootstrap:
+# On Railway, newly mounted Volumes (e.g. /data/rt03-private) can arrive owned by root:root.
+# When invoked as root, initialize ONLY the configured private volume root with 0750
+# www-data:www-data ownership (never chmod 777), then IMMEDIATELY drop privileges via
+# setpriv before executing ANY PHP/Artisan command or FrankenPHP.
+if [ "$(id -u)" -eq 0 ]; then
+    if [ "${RT03_RUNTIME_MODE:-demo}" = "production" ] && [ "${RT03_PRIVATE_DISK:-local}" = "local" ] && [ -n "${RT03_PRIVATE_STORAGE_ROOT:-}" ]; then
+        case "$RT03_PRIVATE_STORAGE_ROOT" in
+            /app|/app/*|/tmp|/tmp/*|/var/tmp|/var/tmp/*)
+                # Let panitia:preflight-storage reject ephemeral paths cleanly.
+                ;;
+            *)
+                mkdir -p "$RT03_PRIVATE_STORAGE_ROOT"
+                chown www-data:www-data "$RT03_PRIVATE_STORAGE_ROOT"
+                chmod 0750 "$RT03_PRIVATE_STORAGE_ROOT"
+                ;;
+        esac
+    fi
+    chown -R www-data:www-data /app/storage /app/bootstrap/cache /config /data 2>/dev/null || true
+    exec setpriv --reuid=www-data --regid=www-data --init-groups -- /bin/sh "$0" "$@"
+fi
+
 if [ -z "${APP_KEY:-}" ] || [ "${APP_DEBUG:-}" != "false" ]; then
     echo >&2 "PANITIA HUB refused to start: APP_KEY is required and APP_DEBUG must be false."
     exit 1
@@ -26,8 +48,7 @@ if [ "$RUNTIME_MODE" = "production" ]; then
             ;;
     esac
 
-    # Fail-closed persistent private storage preflight (rejects /app, /tmp, unset root,
-    # unmounted volumes, unwritable permissions, or incomplete S3/R2 config).
+    # Fail-closed persistent private storage preflight runs strictly as www-data.
     PREFLIGHT_FLAGS=""
     if [ "${RT03_PRIVATE_DISK:-local}" = "local" ] && [ "${RT03_REQUIRE_VOLUME_MOUNT:-true}" = "true" ]; then
         PREFLIGHT_FLAGS="--require-mount"
@@ -43,7 +64,7 @@ if [ "$RUNTIME_MODE" = "production" ]; then
     php artisan route:cache --no-interaction
     php artisan view:cache --no-interaction
 
-    echo "PANITIA HUB RT03 starting in persistent ${APP_ENV} mode (DB=${DB_CONNECTION}, disk=${RT03_PRIVATE_DISK:-local})."
+    echo "PANITIA HUB RT03 starting as $(id -un) in persistent ${APP_ENV} mode (DB=${DB_CONNECTION}, disk=${RT03_PRIVATE_DISK:-local})."
     exec frankenphp run --config /etc/caddy/Caddyfile
 fi
 
@@ -59,5 +80,5 @@ touch /tmp/rt03-preview.sqlite
 php artisan migrate --force --no-interaction
 php artisan db:seed --force --no-interaction
 
-echo "RT03 preview is running with RESETTABLE sample structure only. Never enter real resident or finance data."
+echo "RT03 preview is running as $(id -un) with RESETTABLE sample structure only. Never enter real resident or finance data."
 exec frankenphp run --config /etc/caddy/Caddyfile

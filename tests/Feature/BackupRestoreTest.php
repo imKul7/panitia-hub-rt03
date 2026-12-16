@@ -3,7 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\{ActivityLog, Competition, CompetitionRegistration, CompetitionResult, Division, Document, EventPeriod, FinancialTransaction, GalleryItem, Participant, User};
-use App\Support\BackupRestoreService;
+use App\Support\{BackupRestoreService, RestoreException};
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\{DB, File, Schema, Storage};
@@ -23,7 +23,7 @@ class BackupRestoreTest extends TestCase
         config(['filesystems.backup_encryption_key' => $this->testKey]);
     }
 
-    public function test_encrypted_backup_wipe_atomic_restore_recovers_all_relations_and_files(): void
+    public function test_encrypted_backup_external_reverify_and_restore_recovers_all_relations_and_files(): void
     {
         Storage::fake('local');
         Storage::fake('external_backup');
@@ -70,7 +70,7 @@ class BackupRestoreTest extends TestCase
         ]);
 
         $proofPath = 'private/finance/'.$period->id.'/kwitansi.pdf';
-        Storage::disk('local')->put($proofPath, '%PDF-1.4 kwitansi-dr');
+        Storage::disk('local')->put($proofPath, '%PDF-1.4 kwitansi-v1');
         FinancialTransaction::create([
             'event_period_id' => $period->id,
             'division_id' => $division->id,
@@ -84,7 +84,7 @@ class BackupRestoreTest extends TestCase
         ]);
 
         $docPath = 'private/documents/'.$period->id.'/surat-izin.pdf';
-        Storage::disk('local')->put($docPath, '%PDF-1.4 surat-izin-dr');
+        Storage::disk('local')->put($docPath, '%PDF-1.4 surat-izin-v1');
         Document::create([
             'event_period_id' => $period->id,
             'division_id' => $division->id,
@@ -119,54 +119,58 @@ class BackupRestoreTest extends TestCase
         $backupDir = storage_path('framework/testing/'.$snapshotName);
         $downloadDir = storage_path('framework/testing/ext-'.$snapshotName);
         $service = app(BackupRestoreService::class);
+        $restoredResult = null;
 
         try {
-            // 1. Encrypted backup + upload to external disk
+            // 1. Encrypted backup + external upload + automatic re-download verification
             $summary = $service->backup($backupDir, $this->testKey, 'external_backup');
-            $this->assertGreaterThanOrEqual(3, $summary['files']);
-            $this->assertSame('external_backup', $summary['external_disk']);
+            $this->assertSame(3, $summary['files']);
+            $this->assertTrue($summary['external_verified']);
 
-            // Verify PII and finance data are encrypted on disk (not plaintext)
+            // Zero plaintext DB files and zero plaintext PII on disk
+            $this->assertFalse(File::isFile($backupDir.DIRECTORY_SEPARATOR.'database.ndjson'));
             $rawEnc = File::get($backupDir.DIRECTORY_SEPARATOR.'database.ndjson.enc');
             $this->assertStringNotContainsString('Budi Santoso', $rawEnc);
             $this->assertStringNotContainsString('081234567890', $rawEnc);
             $this->assertStringNotContainsString('Iuran Warga RT 03', $rawEnc);
 
-            // 2. Simulate total loss in isolated test DB & local private disk
+            // 2. Modify existing file + add extra file + wipe DB to simulate drift/loss
+            Storage::disk('local')->put($docPath, '%PDF-1.4 surat-izin-MODIFIED');
+            Storage::disk('local')->put('private/documents/'.$period->id.'/obsolete.pdf', 'obsolete');
             Schema::disableForeignKeyConstraints();
             foreach (['activity_logs', 'gallery_items', 'documents', 'financial_transactions', 'competition_results', 'competition_registrations', 'participants', 'competitions', 'users'] as $table) {
                 DB::table($table)->delete();
             }
             Schema::enableForeignKeyConstraints();
-            Storage::disk('local')->delete([$proofPath, $docPath, $photoPath]);
+            Storage::disk('local')->delete([$proofPath, $photoPath]);
 
-            $this->assertDatabaseCount('users', 0);
-            $this->assertDatabaseCount('financial_transactions', 0);
-            $this->assertFalse(Storage::disk('local')->exists($proofPath));
-
-            // 3. Download from external backup disk and restore atomically
+            // 3. Download from external disk and restore
             $service->downloadFromExternalDisk('external_backup', $snapshotName, $downloadDir);
-            $restored = $service->restore($downloadDir, $this->testKey);
-            $this->assertSame($summary['files'], $restored['files']);
+            $restoredResult = $service->restore($downloadDir, $this->testKey);
+            $this->assertSame(3, $restoredResult['files']);
+            $this->assertFileExists($restoredResult['journal_path']);
 
-            // 4. Verify all records, IDs, relations, audit logs, and files are intact
+            // 4. Verify records, IDs, relations, restored file content, and removal of obsolete file
             $this->assertDatabaseHas('users', ['id' => $admin->id, 'email' => 'dr-admin@example.test', 'is_super_admin' => true]);
             $this->assertDatabaseHas('participants', ['id' => $participant->id, 'full_name' => 'Budi Santoso']);
             $this->assertDatabaseHas('competition_results', ['public_display_name' => 'Budi S.', 'rank_position' => 1]);
             $this->assertDatabaseHas('financial_transactions', ['title' => 'Iuran Warga RT 03', 'amount' => 1500000]);
             $this->assertDatabaseHas('activity_logs', ['action' => 'dr.test']);
 
-            $this->assertTrue(Storage::disk('local')->exists($proofPath));
-            $this->assertTrue(Storage::disk('local')->exists($docPath));
-            $this->assertTrue(Storage::disk('local')->exists($photoPath));
+            $this->assertSame('%PDF-1.4 surat-izin-v1', Storage::disk('local')->get($docPath));
+            $this->assertFalse(Storage::disk('local')->exists('private/documents/'.$period->id.'/obsolete.pdf'));
             $this->get(route('gallery.photo', $gallery->id))->assertOk();
         } finally {
             File::deleteDirectory($backupDir);
             File::deleteDirectory($downloadDir);
+            if ($restoredResult) {
+                File::deleteDirectory($restoredResult['pre_restore_snapshot']);
+                File::delete($restoredResult['journal_path']);
+            }
         }
     }
 
-    public function test_mid_restore_failure_rolls_back_atomically_and_preserves_existing_data(): void
+    public function test_mid_db_restore_failure_rolls_back_atomically_and_preserves_live_data(): void
     {
         Storage::fake('local');
         $this->seed(DatabaseSeeder::class);
@@ -188,13 +192,13 @@ class BackupRestoreTest extends TestCase
             'transaction_date' => '2027-07-01',
         ]);
 
-        $backupDir = storage_path('framework/testing/dr-rollback-'.uniqid());
+        $backupDir = storage_path('framework/testing/dr-db-fail-'.uniqid());
         $service = app(BackupRestoreService::class);
+        $caught = null;
 
         try {
             $service->backup($backupDir, $this->testKey);
 
-            // Add newer live data after backup was taken.
             $liveUser = User::create([
                 'name' => 'Panitia Live Baru',
                 'email' => 'live-new@example.test',
@@ -210,24 +214,197 @@ class BackupRestoreTest extends TestCase
                 'transaction_date' => '2027-07-05',
             ]);
 
-            // Inject a deliberate failure right before restoring financial_transactions.
             try {
                 $service->restore($backupDir, $this->testKey, function (string $table): void {
                     if ($table === 'financial_transactions') {
                         throw new RuntimeException('Simulated mid-restore DB failure');
                     }
                 });
-                $this->fail('Expected simulated restore failure');
-            } catch (RuntimeException $e) {
-                $this->assertSame('Simulated mid-restore DB failure', $e->getMessage());
+                $this->fail('Expected simulated DB restore failure');
+            } catch (RestoreException $e) {
+                $caught = $e;
+                $this->assertSame(RestoreException::STATE_DB_ROLLED_BACK, $e->recoveryState);
             }
 
-            // Entire transaction must have rolled back: live data is 100% untouched!
             $this->assertDatabaseHas('users', ['email' => 'live-new@example.test']);
             $this->assertDatabaseHas('financial_transactions', ['title' => 'Transaksi Live Harus Selamat', 'amount' => 250000]);
             $this->assertDatabaseHas('financial_transactions', ['title' => 'Transaksi Snapshot Lama', 'amount' => 100000]);
         } finally {
             File::deleteDirectory($backupDir);
+            if ($caught?->preRestoreSnapshotPath) {
+                File::deleteDirectory($caught->preRestoreSnapshotPath);
+            }
+            if ($caught?->journalPath) {
+                File::delete($caught->journalPath);
+            }
+        }
+    }
+
+    public function test_post_db_commit_file_failure_triggers_compensating_rollback_of_both_db_and_files(): void
+    {
+        Storage::fake('local');
+        $this->seed(DatabaseSeeder::class);
+        $period = EventPeriod::where('status', 'active')->firstOrFail();
+
+        $admin = User::create([
+            'name' => 'Admin PostCommit',
+            'email' => 'postcommit-admin@example.test',
+            'password' => 'PasswordAman123',
+            'is_super_admin' => true,
+            'is_active' => true,
+        ]);
+
+        $doc1 = 'private/documents/'.$period->id.'/a-doc1.pdf';
+        $doc2 = 'private/documents/'.$period->id.'/b-doc2.pdf';
+        Storage::disk('local')->put($doc1, 'DOC1-SNAPSHOT-V1');
+        Storage::disk('local')->put($doc2, 'DOC2-SNAPSHOT-V1');
+
+        Document::create([
+            'event_period_id' => $period->id,
+            'uploaded_by' => $admin->id,
+            'title' => 'Dokumen 1',
+            'document_type' => 'surat',
+            'file_path' => $doc1,
+            'original_name' => 'a-doc1.pdf',
+        ]);
+        Document::create([
+            'event_period_id' => $period->id,
+            'uploaded_by' => $admin->id,
+            'title' => 'Dokumen 2',
+            'document_type' => 'surat',
+            'file_path' => $doc2,
+            'original_name' => 'b-doc2.pdf',
+        ]);
+
+        $backupDir = storage_path('framework/testing/dr-file-fail-'.uniqid());
+        $service = app(BackupRestoreService::class);
+        $caught = null;
+
+        try {
+            $service->backup($backupDir, $this->testKey);
+
+            // Mutate live DB and files AFTER backup snapshot was taken.
+            Storage::disk('local')->put($doc1, 'DOC1-LIVE-V2');
+            Storage::disk('local')->put($doc2, 'DOC2-LIVE-V2');
+            $doc3 = 'private/documents/'.$period->id.'/c-live-only.pdf';
+            Storage::disk('local')->put($doc3, 'DOC3-LIVE-ONLY');
+            Document::create([
+                'event_period_id' => $period->id,
+                'uploaded_by' => $admin->id,
+                'title' => 'Dokumen Live Baru',
+                'document_type' => 'laporan',
+                'file_path' => $doc3,
+                'original_name' => 'c-live-only.pdf',
+            ]);
+
+            // Inject storage failure AFTER DB commit and AFTER doc1 was overwritten, right before doc2!
+            try {
+                $service->restore(
+                    $backupDir,
+                    $this->testKey,
+                    null,
+                    function (string $relativePath) use ($doc2): void {
+                        if ($relativePath === $doc2) {
+                            throw new RuntimeException('Simulated storage disconnect / disk full after DB commit');
+                        }
+                    }
+                );
+                $this->fail('Expected simulated post-DB-commit file failure');
+            } catch (RestoreException $e) {
+                $caught = $e;
+                $this->assertSame(RestoreException::STATE_COMPENSATED_ROLLED_BACK, $e->recoveryState);
+                $journal = json_decode(File::get((string) $e->journalPath), true, 512, JSON_THROW_ON_ERROR);
+                $this->assertSame('compensated_rolled_back', $journal['status']);
+            }
+
+            // BOTH DB and files must be restored to live pre-restore state (no half-restored drift!).
+            $this->assertDatabaseHas('documents', ['title' => 'Dokumen Live Baru']);
+            $this->assertSame('DOC1-LIVE-V2', Storage::disk('local')->get($doc1));
+            $this->assertSame('DOC2-LIVE-V2', Storage::disk('local')->get($doc2));
+            $this->assertSame('DOC3-LIVE-ONLY', Storage::disk('local')->get($doc3));
+        } finally {
+            File::deleteDirectory($backupDir);
+            if ($caught?->preRestoreSnapshotPath) {
+                File::deleteDirectory($caught->preRestoreSnapshotPath);
+            }
+            if ($caught?->journalPath) {
+                File::delete($caught->journalPath);
+            }
+        }
+    }
+
+    public function test_backup_handles_concurrent_upload_and_fails_closed_on_deleted_file_or_partial_external_upload(): void
+    {
+        Storage::fake('local');
+        Storage::fake('external_backup');
+        $this->seed(DatabaseSeeder::class);
+        $period = EventPeriod::where('status', 'active')->firstOrFail();
+
+        $admin = User::create([
+            'name' => 'Admin Consistency',
+            'email' => 'consistency@example.test',
+            'password' => 'PasswordAman123',
+            'is_super_admin' => true,
+            'is_active' => true,
+        ]);
+
+        $docPath = 'private/documents/'.$period->id.'/konsisten.pdf';
+        Storage::disk('local')->put($docPath, '%PDF-1.4 konsisten');
+        Document::create([
+            'event_period_id' => $period->id,
+            'uploaded_by' => $admin->id,
+            'title' => 'Dokumen Konsisten',
+            'document_type' => 'surat',
+            'file_path' => $docPath,
+            'original_name' => 'konsisten.pdf',
+        ]);
+
+        $service = app(BackupRestoreService::class);
+        $dir1 = storage_path('framework/testing/dr-concurrent-upload-'.uniqid());
+        $dir2 = storage_path('framework/testing/dr-concurrent-delete-'.uniqid());
+        $dir3 = storage_path('framework/testing/dr-partial-ext-'.uniqid());
+        $dl3 = storage_path('framework/testing/dr-partial-ext-dl-'.uniqid());
+
+        try {
+            // 1. Concurrent upload during backup does not break snapshot consistency
+            $res = $service->backup($dir1, $this->testKey, null, function () use ($period): void {
+                Storage::disk('local')->put('private/documents/'.$period->id.'/late-upload.pdf', 'uploaded-mid-backup');
+            });
+            $this->assertSame(1, $res['files']);
+
+            // 2. Referenced file deleted during backup must fail closed
+            try {
+                $service->backup($dir2, $this->testKey, null, function (string $path): void {
+                    Storage::disk('local')->delete($path);
+                });
+                $this->fail('Expected consistency error when referenced file is deleted mid-backup');
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString('Inkonsistensi backup', $e->getMessage());
+            }
+
+            // Restore the file for test 3
+            Storage::disk('local')->put($docPath, '%PDF-1.4 konsisten');
+
+            // 3. Partial external upload (e.g. external disk full before manifest.sig) fails & remote snapshot cannot pass verify
+            try {
+                $service->backup($dir3, $this->testKey, 'external_backup', null, function (string $rel): void {
+                    if ($rel === 'manifest.sig') {
+                        throw new RuntimeException('Simulated external disk full');
+                    }
+                });
+                $this->fail('Expected external upload failure');
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString('disk full', $e->getMessage());
+            }
+
+            $service->downloadFromExternalDisk('external_backup', basename($dir3), $dl3);
+            $this->expectException(RuntimeException::class);
+            $service->verify($dl3, $this->testKey);
+        } finally {
+            File::deleteDirectory($dir1);
+            File::deleteDirectory($dir2);
+            File::deleteDirectory($dir3);
+            File::deleteDirectory($dl3);
         }
     }
 
@@ -242,7 +419,6 @@ class BackupRestoreTest extends TestCase
         try {
             $service->backup($backupDir, $this->testKey);
 
-            // 1. Wrong key fails HMAC authentication
             $wrongKey = 'base64:'.base64_encode(str_repeat('Z', 32));
             try {
                 $service->verify($backupDir, $wrongKey);
@@ -251,7 +427,6 @@ class BackupRestoreTest extends TestCase
                 $this->assertStringContainsString('HMAC', $e->getMessage());
             }
 
-            // 2. Tampered manifest fails HMAC
             $origManifest = File::get($backupDir.DIRECTORY_SEPARATOR.'manifest.json');
             File::put($backupDir.DIRECTORY_SEPARATOR.'manifest.json', $origManifest.' ');
             try {
@@ -262,7 +437,6 @@ class BackupRestoreTest extends TestCase
             }
             File::put($backupDir.DIRECTORY_SEPARATOR.'manifest.json', $origManifest);
 
-            // 3. Tampered ciphertext fails integrity/GCM
             File::append($backupDir.DIRECTORY_SEPARATOR.'database.ndjson.enc', 'X');
             $this->expectException(RuntimeException::class);
             $service->restore($backupDir, $this->testKey);

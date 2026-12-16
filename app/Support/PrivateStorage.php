@@ -114,7 +114,7 @@ final class PrivateStorage
     }
 
     /**
-     * Check Linux /proc/mounts to confirm a path lives on a non-root mounted volume.
+     * Check Linux /proc/mounts to confirm a path lives on a persistent (non-virtual, non-root) mounted volume.
      */
     private static function isBackedByMountedVolume(string $path): bool
     {
@@ -127,23 +127,33 @@ final class PrivateStorage
             return false;
         }
 
+        // Reject virtual/ephemeral container filesystems so /tmp (tmpfs) or overlay rootfs
+        // can never produce a false positive.
+        $ephemeralFsTypes = [
+            'tmpfs', 'ramfs', 'overlay', 'proc', 'sysfs', 'devpts',
+            'cgroup', 'cgroup2', 'devtmpfs', 'mqueue', 'securityfs', 'debugfs',
+        ];
+
         $bestMount = '/';
+        $bestFsType = '';
         foreach ($lines as $line) {
             $parts = preg_split('/\s+/', $line);
-            if (!isset($parts[1])) {
+            if (!isset($parts[1], $parts[2])) {
                 continue;
             }
             $mountPoint = rtrim($parts[1], '/') ?: '/';
+            $fsType = strtolower($parts[2]);
             if ($mountPoint === '/') {
                 continue;
             }
             if ($normalized === $mountPoint || str_starts_with($normalized.'/', $mountPoint.'/')) {
                 if (strlen($mountPoint) > strlen($bestMount)) {
                     $bestMount = $mountPoint;
+                    $bestFsType = $fsType;
                 }
             }
         }
 
-        return $bestMount !== '/';
+        return $bestMount !== '/' && !in_array($bestFsType, $ephemeralFsTypes, true);
     }
 }

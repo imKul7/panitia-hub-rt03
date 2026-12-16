@@ -25,6 +25,7 @@ RUN mkdir -p storage/app/private storage/app/public storage/framework/cache/data
 COPY docker/Caddyfile /etc/caddy/Caddyfile
 COPY docker/render-start.sh /usr/local/bin/rt03-render-start
 RUN chmod 755 /usr/local/bin/rt03-render-start
-USER www-data
+# Start script drops privileges to www-data via setpriv immediately after
+# applying least-privilege 0750 ownership to any newly mounted Railway Volume.
 EXPOSE 10000
 CMD ["/bin/sh", "/usr/local/bin/rt03-render-start"]
