@@ -15,7 +15,9 @@ class CompetitionController extends Controller
     {
         Access::ensure('view');
         $period=Workspace::period();
-        $competitions=Competition::withCount('registrations')->where('event_period_id',$period->id)->latest()->paginate(12);
+        $competitions=Competition::withCount('registrations')
+            ->withExists(['results', 'prizes'])
+            ->where('event_period_id',$period->id)->latest()->paginate(12);
         return view('panitia.competitions',compact('period','competitions'));
     }
 
@@ -41,7 +43,16 @@ class CompetitionController extends Controller
         $competitions=Competition::where('event_period_id',$period->id)->orderBy('name')->get();
         $participants=Participant::where('event_period_id',$period->id)->orderBy('full_name')->get();
         $registrations=CompetitionRegistration::with(['participant','competition'])->whereHas('competition',fn($q)=>$q->where('event_period_id',$period->id))->latest()->paginate(20);
-        return view('panitia.registrations',compact('period','competitions','participants','registrations'));
+        $competitionIds = $registrations->pluck('competition_id')->unique()->all();
+        $participantIds = $registrations->pluck('participant_id')->unique()->all();
+        $resultKeys = ($competitionIds && $participantIds)
+            ? CompetitionResult::whereIn('competition_id', $competitionIds)
+                ->whereIn('participant_id', $participantIds)
+                ->get(['competition_id', 'participant_id'])
+                ->mapWithKeys(fn ($r) => [$r->competition_id.':'.$r->participant_id => true])
+                ->all()
+            : [];
+        return view('panitia.registrations',compact('period','competitions','participants','registrations','resultKeys'));
     }
 
     public function register(Request $request)
@@ -105,20 +116,25 @@ class CompetitionController extends Controller
             'is_published'=>['sometimes','boolean'],
             'public_consent_confirmed'=>['sometimes','accepted'],
         ]);
-        $registration=CompetitionRegistration::where('competition_id',$data['competition_id'])->where('participant_id',$data['participant_id'])->where('status','confirmed')->first();
-        if (!$registration) throw \Illuminate\Validation\ValidationException::withMessages(['participant_id'=>'Peserta harus sudah terdaftar dan terkonfirmasi untuk lomba tersebut.']);
         $publish=$request->boolean('is_published');
-        if ($publish && (!$request->boolean('public_consent_confirmed') || empty($data['public_display_name']) || !Competition::whereKey($data['competition_id'])->where('is_published',true)->exists())) {
-            throw \Illuminate\Validation\ValidationException::withMessages(['public_display_name'=>'Untuk publikasi, isi nama tampilan yang disetujui peserta/wali dan pastikan lomba sudah dipublikasikan.']);
-        }
-        $exists=CompetitionResult::where('competition_id',$data['competition_id'])->where(fn($q)=>$q->where('participant_id',$data['participant_id'])->orWhere('rank_position',$data['rank_position']))->exists();
-        if ($exists) throw \Illuminate\Validation\ValidationException::withMessages(['rank_position'=>'Juara atau peserta ini sudah memiliki hasil; edit hasil melalui prosedur koreksi.']);
         unset($data['public_consent_confirmed']);
-        $result=CompetitionResult::create([...$data,'created_by'=>auth()->id(),'is_published'=>$publish,
-            'publication_consent_at'=>$publish?now():null,
-            'publication_confirmed_by'=>$publish?auth()->id():null,
-        ]);
-        Workspace::log('result.created','Hasil lomba dicatat #'.$result->id,$result->id,'competition_result');
+        $result = DB::transaction(function () use ($data, $period, $publish, $request): CompetitionResult {
+            $competition = Competition::where('event_period_id', $period->id)
+                ->lockForUpdate()->findOrFail($data['competition_id']);
+            $registration=CompetitionRegistration::where('competition_id',$competition->id)->where('participant_id',$data['participant_id'])->where('status','confirmed')->first();
+            if (!$registration) throw \Illuminate\Validation\ValidationException::withMessages(['participant_id'=>'Peserta harus sudah terdaftar dan terkonfirmasi untuk lomba tersebut.']);
+            if ($publish && (!$request->boolean('public_consent_confirmed') || empty($data['public_display_name']) || !$competition->is_published)) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['public_display_name'=>'Untuk publikasi, isi nama tampilan yang disetujui peserta/wali dan pastikan lomba sudah dipublikasikan.']);
+            }
+            $exists=CompetitionResult::where('competition_id',$competition->id)->where(fn($q)=>$q->where('participant_id',$data['participant_id'])->orWhere('rank_position',$data['rank_position']))->exists();
+            if ($exists) throw \Illuminate\Validation\ValidationException::withMessages(['rank_position'=>'Juara atau peserta ini sudah memiliki hasil; edit hasil melalui prosedur koreksi.']);
+            $result=CompetitionResult::create([...$data,'created_by'=>auth()->id(),'is_published'=>$publish,
+                'publication_consent_at'=>$publish?now():null,
+                'publication_confirmed_by'=>$publish?auth()->id():null,
+            ]);
+            Workspace::log('result.created','Hasil lomba dicatat #'.$result->id,$result->id,'competition_result');
+            return $result;
+        });
         return back()->with('success','Hasil lomba tersimpan.');
     }
 }

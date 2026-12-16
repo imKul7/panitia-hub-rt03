@@ -5,8 +5,18 @@
 <section class="public-hero rt03-hero-v2">
   <div class="hero-visual rt03-hero-visual">
     @php($heroPhoto = collect(['hero-kemerdekaan.jpg','hero-kemerdekaan.jpeg','hero-kemerdekaan.webp','hero-kemerdekaan.png'])->first(fn ($name) => is_file(public_path('images/rt03/'.$name))))
+    @php($heroWebp640 = is_file(public_path('images/rt03/optimized/hero-kemerdekaan-640.webp')))
+    @php($heroWebp1024 = is_file(public_path('images/rt03/optimized/hero-kemerdekaan-1024.webp')))
+    @php($heroWebp1440 = is_file(public_path('images/rt03/optimized/hero-kemerdekaan-1440.webp')))
     @if($heroPhoto)
-      <img class="rt03-hero-photo" src="{{ asset('images/rt03/'.$heroPhoto) }}" alt="Foto kebersamaan warga dan panitia RT 03" width="1920" height="1080" fetchpriority="high" decoding="async">
+      <picture>
+        @if($heroWebp640 && $heroWebp1024 && $heroWebp1440)
+          <source type="image/webp"
+                  srcset="{{ asset('images/rt03/optimized/hero-kemerdekaan-640.webp') }} 640w, {{ asset('images/rt03/optimized/hero-kemerdekaan-1024.webp') }} 1024w, {{ asset('images/rt03/optimized/hero-kemerdekaan-1440.webp') }} 1440w"
+                  sizes="(max-width: 880px) 100vw, 52vw">
+        @endif
+        <img class="rt03-hero-photo" src="{{ asset('images/rt03/'.$heroPhoto) }}" alt="Foto kebersamaan warga dan panitia RT 03" width="1440" height="810" fetchpriority="high" decoding="sync">
+      </picture>
     @else
       <div class="rt03-hero-photo-fallback" role="img" aria-label="Identitas RT 03 sementara, menunggu foto kebersamaan warga">
         <span>RT</span><strong>03</strong>
@@ -55,6 +65,11 @@
     <span class="rt03-hero-footnote">BERSAMA · BERGERAK · BERKARYA</span>
   </div>
 </section>
+<div class="rt03-civic-ribbon" aria-hidden="true">
+  <span class="rt03-civic-ribbon-bar"></span>
+  <span>SEMARAK KEMERDEKAAN RT 03 · {{ $period?->year ?? '2027' }}</span>
+  <span class="rt03-civic-ribbon-bar"></span>
+</div>
 <section class="public-section intro-section"><div class="section-heading" data-reveal><span class="eyebrow">01 / APA YANG AKAN HADIR?</span><h2>Ruang untuk semua<br><span class="text-red">jadi bagian cerita.</span></h2></div><div class="feature-grid" data-stagger>
 <a class="feature-tile reveal-child" href="{{route('public.section','lomba')}}"><span class="feature-number">01</span><div class="feature-glyph"><i data-lucide="trophy"></i></div><h3>Perlombaan</h3><p>Beragam lomba untuk memeriahkan hari kemerdekaan.</p><span class="tile-arrow"><i data-lucide="arrow-up-right"></i></span></a>
 <a class="feature-tile reveal-child" href="{{route('public.section','jadwal')}}"><span class="feature-number">02</span><div class="feature-glyph"><i data-lucide="calendar-days"></i></div><h3>Agenda kegiatan</h3><p>Semua jadwal dalam satu tempat, tanpa informasi yang tercecer.</p><span class="tile-arrow"><i data-lucide="arrow-up-right"></i></span></a>
@@ -65,7 +80,12 @@
   <div class="neighborhood-media">
     @php($environmentPhoto = collect(['lingkungan-rt03.jpeg','lingkungan-rt03.jpg','lingkungan-rt03.webp','lingkungan-rt03.png'])->first(fn ($name) => is_file(public_path('images/rt03/'.$name))))
     @if($environmentPhoto)
-      <img src="{{ asset('images/rt03/'.$environmentPhoto) }}" alt="Dokumentasi kebersamaan warga di lingkungan RT 03" width="1600" height="1200" loading="lazy" decoding="async">
+      <picture>
+        @if(is_file(public_path('images/rt03/optimized/lingkungan-rt03-800.webp')))
+          <source type="image/webp" srcset="{{ asset('images/rt03/optimized/lingkungan-rt03-800.webp') }}">
+        @endif
+        <img src="{{ asset('images/rt03/'.$environmentPhoto) }}" alt="Dokumentasi kebersamaan warga di lingkungan RT 03" width="1600" height="1200" loading="lazy" decoding="async">
+      </picture>
     @else
       <div class="rt03-neighborhood-photo-fallback" role="img" aria-label="Area foto lingkungan RT 03, dokumentasi belum tersedia">
         <span>LINGKUNGAN</span><strong>RT 03</strong><small>BERSAMA • BERGERAK • BERKARYA</small>

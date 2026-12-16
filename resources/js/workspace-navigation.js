@@ -56,6 +56,23 @@ if (workspaceBody && workspaceSidebar && window.fetch && window.DOMParser
       if (active) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
     });
+    // Sync mobile workspace bottom bar & overflow sheet cleanly.
+    let matchedDirectTab = false;
+    document.querySelectorAll('[data-rt03-workspace-bottom-nav] a[data-rt03-tab-path], [data-rt03-workspace-sheet-links] a[data-rt03-tab-path]').forEach(link => {
+      const active = link.dataset.rt03TabPath === path;
+      link.classList.toggle('is-active', active);
+      if (active) {
+        link.setAttribute('aria-current', 'page');
+        if (link.closest('[data-rt03-workspace-bottom-nav]')) matchedDirectTab = true;
+      } else {
+        link.removeAttribute('aria-current');
+      }
+    });
+    const moreTrigger = document.querySelector('[data-rt03-workspace-more-trigger]');
+    if (moreTrigger) {
+      const inMore = !matchedDirectTab && Boolean(document.querySelector('[data-rt03-workspace-sheet-links] a.is-active'));
+      moreTrigger.classList.toggle('is-active', inMore);
+    }
   }
 
   function pendingPage(path) {
@@ -63,12 +80,6 @@ if (workspaceBody && workspaceSidebar && window.fetch && window.DOMParser
       link.classList.toggle('is-pending', new URL(link.href).pathname === path);
     });
     setProgress('Membuka halaman…', true);
-  }
-
-  function setSidebarClosed() {
-    // The existing Alpine x-data scope controls sidebar visibility.
-    // A click on the rendered link also invokes its @click directive.
-    workspaceBody.querySelector('.sidebar-scrim')?.dispatchEvent(new Event('rt03:navigation-start'));
   }
 
   function currentNavSignature(root) {
@@ -230,13 +241,31 @@ if (workspaceBody && workspaceSidebar && window.fetch && window.DOMParser
     void navigate(url, 'pop', event.state?.scrollY || 0);
   });
 
+  let scrollSaveTimer = null;
   window.addEventListener('scroll', () => {
     if (isChangingPage || !history.state?.rt03Workspace) return;
-    // Save scroll in browser history for Back/Forward without extra request.
-    history.replaceState({ ...history.state, scrollY: window.scrollY }, '', location.href);
+    // Debounce history.replaceState to avoid Safari's 100 calls / 30s SecurityError and scroll jank.
+    if (scrollSaveTimer) clearTimeout(scrollSaveTimer);
+    scrollSaveTimer = setTimeout(() => {
+      scrollSaveTimer = null;
+      if (isChangingPage || !history.state?.rt03Workspace) return;
+      try {
+        history.replaceState({ ...history.state, scrollY: window.scrollY }, '', location.href);
+      } catch {
+        // Ignore transient browser history throttling.
+      }
+    }, 200);
   }, { passive: true });
 
-  window.addEventListener('pageshow', () => currentPage(location.pathname));
+  window.addEventListener('pageshow', () => {
+    currentPage(location.pathname);
+    setProgress('', false);
+    document.querySelectorAll('form[data-rt03-submitting], form.rt03-form-submitting').forEach(form => {
+      delete form.dataset.rt03Submitting;
+      form.classList.remove('rt03-form-submitting');
+      form.removeAttribute('aria-busy');
+    });
+  });
   currentPage(location.pathname);
 
   // Preserve normal POST/PATCH/DELETE, file upload and backend flash messages.

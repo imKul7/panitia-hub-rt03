@@ -15,6 +15,16 @@ return [
 
     'default' => env('FILESYSTEM_DISK', 'local'),
 
+    'private_disk' => env('RT03_PRIVATE_DISK', 'local'),
+
+    'private_storage_root' => env('RT03_PRIVATE_STORAGE_ROOT', ''),
+
+    'recovery_storage_root' => env('RT03_RECOVERY_STORAGE_ROOT', ''),
+
+    'backup_disk' => env('RT03_BACKUP_DISK', ''),
+
+    'backup_encryption_key' => env('RT03_BACKUP_ENCRYPTION_KEY', ''),
+
     /*
     |--------------------------------------------------------------------------
     | Filesystem Disks
@@ -32,7 +42,7 @@ return [
 
         'local' => [
             'driver' => 'local',
-            'root' => storage_path('app/private'),
+            'root' => env('RT03_PRIVATE_STORAGE_ROOT') ?: storage_path('app/private'),
             'serve' => true,
             'throw' => false,
             'report' => false,

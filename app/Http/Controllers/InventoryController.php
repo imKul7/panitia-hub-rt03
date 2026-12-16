@@ -14,8 +14,8 @@ class InventoryController extends Controller
     {
         Access::ensure('view');
         $period=Workspace::period();
-        $items=InventoryItem::where('event_period_id',$period->id)->latest()->paginate(20);
-        $movements=InventoryMovement::whereHas('item',fn($q)=>$q->where('event_period_id',$period->id))->latest()->take(20)->get();
+        $items=InventoryItem::withExists('movements')->where('event_period_id',$period->id)->latest()->paginate(20);
+        $movements=InventoryMovement::with('item')->whereHas('item',fn($q)=>$q->where('event_period_id',$period->id))->latest()->take(20)->get();
         return view('panitia.inventory',compact('period','items','movements'));
     }
     public function store(Request $request)
@@ -36,7 +36,7 @@ class InventoryController extends Controller
     {
         Access::ensure('inventory-manage',write:true);
         abort_unless($item->event_period_id===Workspace::period()->id,404);
-        $data=$request->validate(['movement_type'=>['required',Rule::in(['borrow','return'])], 'quantity'=>['required','integer','min:1'], 'notes'=>['nullable','string','max:190']]);
+        $data=$request->validate(['movement_type'=>['required',Rule::in(['borrow','return'])], 'quantity'=>['required','integer','min:1','max:1000000'], 'notes'=>['nullable','string','max:190']]);
         DB::transaction(function()use($item,$data) {
             $locked=InventoryItem::lockForUpdate()->findOrFail($item->id);
             if ($data['movement_type']==='borrow' && $locked->quantity_in_use+$data['quantity']>$locked->quantity_total) {

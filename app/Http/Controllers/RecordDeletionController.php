@@ -3,10 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Models\{Announcement, CommitteeMember, Competition, CompetitionRegistration, CompetitionResult, DivisionNote, Document, EventSchedule, ExpenseRequest, FinancialTransaction, GalleryItem, Participant, InventoryItem, InventoryMovement, MentorFeedback, Prize, PrizeDistribution, SopGuide, Task, TaskUpdate};
-use App\Support\{Access, Workspace};
+use App\Support\{Access, PrivateStorage, Workspace};
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 
 final class RecordDeletionController extends Controller
 {
@@ -89,7 +88,12 @@ final class RecordDeletionController extends Controller
         $filePath = in_array($resource, ['gallery', 'documents'], true) ? $record->file_path : null;
         if ($filePath !== null) {
             $directory = $resource === 'gallery' ? 'gallery' : 'documents';
-            abort_unless(str_starts_with($filePath, 'private/'.$directory.'/'.$period->id.'/'), 422, 'Lokasi file tidak valid.');
+            abort_unless(
+                str_starts_with($filePath, 'private/'.$directory.'/'.$period->id.'/')
+                && !str_contains($filePath, '..'),
+                422,
+                'Lokasi file tidak valid.'
+            );
         }
 
         DB::transaction(function () use ($record, $resource): void {
@@ -107,8 +111,8 @@ final class RecordDeletionController extends Controller
 
         if ($filePath !== null) {
             try {
-                if (Storage::disk('local')->exists($filePath)
-                    && !Storage::disk('local')->delete($filePath)) {
+                if (PrivateStorage::disk()->exists($filePath)
+                    && !PrivateStorage::disk()->delete($filePath)) {
                     return back()->withErrors(['file' => 'Data berhasil dihapus, tetapi berkas gagal dibersihkan. Hubungi admin.']);
                 }
             } catch (\Throwable $e) {

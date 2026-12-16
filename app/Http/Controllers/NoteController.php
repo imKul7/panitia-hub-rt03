@@ -20,6 +20,7 @@ class NoteController extends Controller
 
     public function store(Request $request)
     {
+        Access::ensure('notes-create-any', write: true);
         $period=Workspace::period();
         $data=$request->validate([
             'division_id'=>['required',Rule::exists('divisions','id')->where('event_period_id',$period->id)],

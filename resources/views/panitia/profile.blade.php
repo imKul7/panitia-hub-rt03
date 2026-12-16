@@ -3,7 +3,7 @@
 
 @section('content')
 @php
-    $initial = mb_strtoupper(mb_substr($user->name, 0, 1));
+    $initial = \App\Support\DisplayName::initials($user->name) ?: 'P';
     $primaryRole = $user->is_super_admin
         ? 'Super Admin'
         : ($memberships->first() ? ucwords(str_replace('_', ' ', $memberships->first()->role)) : 'Panitia');
@@ -22,7 +22,7 @@
     <section class="rt03-profile-hero" aria-labelledby="rt03-profile-name">
         <div class="rt03-profile-hero-texture" aria-hidden="true">03</div>
         <div class="rt03-profile-hero-top">
-            <span>PERSONAL WORKSPACE</span>
+            <span>RUANG PRIBADI</span>
             <span>RT 03 <span class="rt03-profile-hero-separator">/</span> {{ $period->year }}</span>
         </div>
         <div class="rt03-profile-hero-identity">

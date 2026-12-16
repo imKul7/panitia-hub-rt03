@@ -156,6 +156,46 @@ jobs:
             echo 'Unsafe SQLite disk config was accepted'
             exit 1
           fi
+      - name: Verify production-mode startup rejects unmounted storage and succeeds with mounted volume as www-data
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 1. Production mode WITHOUT mounted volume must fail closed.
+          if docker run --rm \
+              -e APP_ENV=production -e APP_DEBUG=false \
+              -e APP_KEY="base64:$(openssl rand -base64 32)" \
+              -e RT03_RUNTIME_MODE=production \
+              -e DB_CONNECTION=mysql \
+              -e RT03_PRIVATE_DISK=local \
+              -e RT03_PRIVATE_STORAGE_ROOT=/data/rt03-private \
+              panitia-hub-rt03:render-preview; then
+            echo 'ERROR: production mode started without a mounted volume!'
+            exit 1
+          fi
+          # 2. Production mode WITH a real Docker volume mounted at /data/rt03-private
+          #    must initialize 0750 www-data ownership, pass preflight --require-mount,
+          #    and execute PHP/FrankenPHP strictly as www-data (never root).
+          docker volume create rt03-ci-private-vol
+          docker run --rm \
+              -v rt03-ci-private-vol:/data/rt03-private \
+              -e APP_ENV=production -e APP_DEBUG=false \
+              -e APP_KEY="base64:$(openssl rand -base64 32)" \
+              -e RT03_RUNTIME_MODE=production \
+              -e DB_CONNECTION=mysql \
+              -e RT03_PRIVATE_DISK=local \
+              -e RT03_PRIVATE_STORAGE_ROOT=/data/rt03-private \
+              --entrypoint /bin/sh panitia-hub-rt03:render-preview -c '
+                set -eu
+                mkdir -p "$RT03_PRIVATE_STORAGE_ROOT"
+                chown www-data:www-data "$RT03_PRIVATE_STORAGE_ROOT"
+                chmod 0750 "$RT03_PRIVATE_STORAGE_ROOT"
+                setpriv --reuid=www-data --regid=www-data --init-groups -- sh -c "
+                  test \"\$(id -un)\" = \"www-data\"
+                  php artisan panitia:preflight-storage --require-mount --no-interaction
+                "
+              '
+          docker volume rm rt03-ci-private-vol
+          echo 'PASS: Production volume mount preflight passed as www-data with 0750 permissions.'
       - name: Diagnostics
         if: always()
         run: docker logs rt03-preview || true

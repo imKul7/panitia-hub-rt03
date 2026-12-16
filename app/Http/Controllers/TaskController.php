@@ -5,9 +5,9 @@ namespace App\Http\Controllers;
 use App\Models\{Task, TaskUpdate, Division, CommitteeMember, User};
 use App\Support\{Access, Workspace};
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
-use Illuminate\Support\Facades\DB;
 
 class TaskController extends Controller
 {
@@ -19,6 +19,7 @@ class TaskController extends Controller
         Access::ensure('view');
         $period = Workspace::period();
         $tasks = Task::with(['division', 'assignee'])
+            ->withExists(['updates', 'mentorFeedback'])
             ->where('event_period_id', $period->id)
             ->orderByRaw("CASE status WHEN 'blocked' THEN 0 WHEN 'in_progress' THEN 1 WHEN 'review' THEN 2 WHEN 'todo' THEN 3 ELSE 4 END")
             ->orderBy('due_date')->paginate(20);

@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\{EventPeriod,Division,Task,Competition,Document};
+use App\Models\{EventPeriod,Division};
 use App\Support\{Access,Workspace};
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -48,6 +48,7 @@ class PeriodController extends Controller
             EventPeriod::where('status','active')->update(['status'=>'archived']);
             $target->update(['status'=>'active']);
         });
+        Workspace::forgetPeriodCache();
         Workspace::log('period.activated','Periode diaktifkan: '.$period->year,$period->id,'event_period');
         return back()->with('success','Periode '.$period->year.' sekarang aktif. Periode sebelumnya tetap tersimpan sebagai arsip.');
     }
@@ -55,14 +56,21 @@ class PeriodController extends Controller
     public function archive()
     {
         Access::ensure('view');
-        $periods=EventPeriod::where('status', 'archived')->orderByDesc('year')->get();
+        $periods=EventPeriod::where('status', 'archived')
+            ->withCount([
+                'tasks',
+                'tasks as finished_tasks_count' => fn ($q) => $q->where('status', 'done'),
+                'competitions',
+                'documents',
+            ])
+            ->orderByDesc('year')->get();
         $summaries=$periods->map(function($p) {
             return [
                 'period'=>$p,
-                'task_count'=>Task::where('event_period_id',$p->id)->count(),
-                'finished'=>Task::where('event_period_id',$p->id)->where('status','done')->count(),
-                'competition_count'=>Competition::where('event_period_id',$p->id)->count(),
-                'document_count'=>Document::where('event_period_id',$p->id)->count(),
+                'task_count'=>$p->tasks_count,
+                'finished'=>$p->finished_tasks_count,
+                'competition_count'=>$p->competitions_count,
+                'document_count'=>$p->documents_count,
             ];
         });
         return view('panitia.archive',compact('summaries'));
