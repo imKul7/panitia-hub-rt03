@@ -416,8 +416,26 @@ final class BackupRestoreService
                 'status' => $status,
                 'updated_at' => now()->toIso8601String(),
             ], $extra);
-            File::put($journalPath, json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+            $encoded = json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+            // Atomic write-then-rename so a crash mid-write never leaves a torn JSON journal.
+            $tmpPath = $journalPath.'.tmp.'.bin2hex(random_bytes(4));
+            File::put($tmpPath, $encoded);
+            @chmod($tmpPath, 0600);
+            if (!@rename($tmpPath, $journalPath)) {
+                File::delete($tmpPath);
+                throw new RuntimeException('Gagal menulis jurnal recovery secara atomik.');
+            }
             @chmod($journalPath, 0600);
+
+            // Mirror journal to external backup disk when configured (important for S3/R2 setups).
+            $externalDisk = (string) config('filesystems.backup_disk', '');
+            if ($externalDisk !== '') {
+                try {
+                    Storage::disk($externalDisk)->put('.rt03-recovery-journals/'.$restoreId.'.json', $encoded);
+                } catch (\Throwable) {
+                    // Local persistent journal remains authoritative; external mirror is best-effort.
+                }
+            }
         };
 
         try {
@@ -583,6 +601,7 @@ final class BackupRestoreService
         }
 
         $blockingStatuses = [
+            'db_committing',
             'db_committed',
             'files_promoting',
             'files_failed_compensating',
@@ -594,8 +613,18 @@ final class BackupRestoreService
             if ($file->getExtension() !== 'json') {
                 continue;
             }
-            $decoded = json_decode((string) File::get($file->getPathname()), true);
-            if (is_array($decoded) && in_array($decoded['status'] ?? '', $blockingStatuses, true)) {
+            $raw = (string) File::get($file->getPathname());
+            $decoded = json_decode($raw, true);
+            if (!is_array($decoded) || !isset($decoded['status']) || !is_string($decoded['status'])) {
+                // Fail closed: a torn/corrupt journal has unknown transaction outcome.
+                $unresolved[] = [
+                    'restore_id' => $file->getFilenameWithoutExtension(),
+                    'status' => 'corrupt_journal_unknown_state',
+                    'journal_path' => $file->getPathname(),
+                ];
+                continue;
+            }
+            if (in_array($decoded['status'], $blockingStatuses, true)) {
                 $decoded['journal_path'] = $file->getPathname();
                 $unresolved[] = $decoded;
             }
@@ -620,7 +649,11 @@ final class BackupRestoreService
             $journal['status'] = 'resolved_by_manual_recovery';
             $journal['resolved_by'] = $resolvedByRestoreId;
             $journal['resolved_at'] = now()->toIso8601String();
-            File::put($path, json_encode($journal, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+            $encoded = json_encode($journal, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+            $tmpPath = $path.'.tmp.'.bin2hex(random_bytes(4));
+            File::put($tmpPath, $encoded);
+            @chmod($tmpPath, 0600);
+            @rename($tmpPath, $path);
             @chmod($path, 0600);
         }
     }

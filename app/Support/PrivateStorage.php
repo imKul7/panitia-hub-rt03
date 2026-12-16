@@ -25,6 +25,11 @@ final class PrivateStorage
      */
     public static function recoveryRoot(): string
     {
+        $explicitRecovery = (string) config('filesystems.recovery_storage_root', '');
+        if ($explicitRecovery !== '') {
+            return rtrim($explicitRecovery, '/\\');
+        }
+
         $configuredRoot = (string) config('filesystems.private_storage_root', '');
         if ($configuredRoot !== '') {
             return rtrim($configuredRoot, '/\\').DIRECTORY_SEPARATOR.'.rt03-recovery';
@@ -106,6 +111,27 @@ final class PrivateStorage
             }
             if (($s3Config['visibility'] ?? 'private') === 'public') {
                 throw new RuntimeException('Bucket private storage S3/R2 tidak boleh memiliki visibility public.');
+            }
+
+            // When using S3/R2 as private disk, recovery metadata must NOT fall back silently
+            // to ephemeral container storage. Require either a persistent RT03_RECOVERY_STORAGE_ROOT
+            // outside /app & /tmp OR an explicit external RT03_BACKUP_DISK.
+            $recoveryRoot = (string) config('filesystems.recovery_storage_root', '');
+            $backupDisk = (string) config('filesystems.backup_disk', '');
+            if ($recoveryRoot !== '') {
+                $normRec = str_replace('\\', '/', rtrim($recoveryRoot, '/\\'));
+                $appBase = str_replace('\\', '/', rtrim(base_path(), '/\\'));
+                foreach (['/app', '/tmp', '/var/tmp', $appBase] as $forbidden) {
+                    if ($forbidden !== '' && ($normRec === $forbidden || str_starts_with($normRec.'/', $forbidden.'/'))) {
+                        throw new RuntimeException(
+                            "RT03_RECOVERY_STORAGE_ROOT ('{$recoveryRoot}') berada di direktori ephemeral container. Gunakan volume persisten di luar /app dan /tmp."
+                        );
+                    }
+                }
+            } elseif ($backupDisk === '') {
+                throw new RuntimeException(
+                    'Saat RT03_PRIVATE_DISK=s3 pada production, wajib set RT03_RECOVERY_STORAGE_ROOT (volume persisten) atau RT03_BACKUP_DISK (disk eksternal) agar metadata recovery tidak hilang saat container diganti.'
+                );
             }
         }
 

@@ -541,6 +541,94 @@ class BackupRestoreTest extends TestCase
         }
     }
 
+    public function test_crash_in_db_committing_window_and_corrupt_journal_both_fail_closed_and_recover_manually(): void
+    {
+        Storage::fake('local');
+        $this->seed(DatabaseSeeder::class);
+        $period = EventPeriod::where('status', 'active')->firstOrFail();
+
+        $admin = User::create([
+            'name' => 'Admin Crash Window',
+            'email' => 'window-admin@example.test',
+            'password' => 'PasswordAman123',
+            'is_super_admin' => true,
+            'is_active' => true,
+        ]);
+
+        $docPath = 'private/documents/'.$period->id.'/window-doc.pdf';
+        Storage::disk('local')->put($docPath, 'WINDOW-DOC-ORIGINAL');
+        Document::create([
+            'event_period_id' => $period->id,
+            'uploaded_by' => $admin->id,
+            'title' => 'Dokumen Window Asli',
+            'document_type' => 'surat',
+            'file_path' => $docPath,
+            'original_name' => 'window-doc.pdf',
+        ]);
+
+        $persistentRecovery = dirname(base_path()).DIRECTORY_SEPARATOR.'rt03-sim-rec-'.uniqid();
+        File::ensureDirectoryExists($persistentRecovery, 0700);
+        config(['filesystems.recovery_storage_root' => $persistentRecovery]);
+
+        $service = app(BackupRestoreService::class);
+        $preSnapshotDir = $persistentRecovery.DIRECTORY_SEPARATOR.'pre-restore-snapshots'.DIRECTORY_SEPARATOR.'rt03-pre-window';
+        $journalDir = $persistentRecovery.DIRECTORY_SEPARATOR.'journals';
+        $committingJournal = $journalDir.DIRECTORY_SEPARATOR.'restore-window-committing.json';
+        $corruptJournal = $journalDir.DIRECTORY_SEPARATOR.'restore-window-corrupt.json';
+        $manualResult = null;
+
+        try {
+            $service->backup($preSnapshotDir, $this->testKey);
+
+            // Case 1: Crash right after DB commit BEFORE journal transitioned from db_committing -> db_committed.
+            Document::where('title', 'Dokumen Window Asli')->delete();
+            File::ensureDirectoryExists($journalDir, 0700);
+            File::put($committingJournal, json_encode([
+                'restore_id' => 'restore-window-committing',
+                'pre_restore_snapshot' => $preSnapshotDir,
+                'status' => 'db_committing',
+                'updated_at' => now()->toIso8601String(),
+            ], JSON_PRETTY_PRINT));
+
+            // Simulate restart (cache lock cleared) -> MUST fail closed and block writes with 503.
+            \Illuminate\Support\Facades\Cache::flush();
+            $this->assertTrue(BackupRestoreService::hasUnresolvedRecovery());
+            $this->actingAs($admin)->post(route('announcements.store'), [
+                'title' => 'Harus Diblokir Saat db_committing',
+                'category' => 'umum',
+                'status' => 'draft',
+                'content' => 'Blocked',
+            ])->assertStatus(503);
+
+            // Case 2: Torn/corrupt journal mid-write -> MUST ALSO fail closed.
+            File::put($corruptJournal, '{"restore_id":"restore-window-corrupt","status":"db_com');
+            $unresolved = BackupRestoreService::unresolvedRecoveryJournals();
+            $statuses = array_column($unresolved, 'status');
+            $this->assertContains('db_committing', $statuses);
+            $this->assertContains('corrupt_journal_unknown_state', $statuses);
+
+            // Manual recovery from persisted pre-restore snapshot resolves BOTH journals and restores DB + files.
+            $manualResult = $service->restore($preSnapshotDir, $this->testKey);
+            $this->assertFalse(BackupRestoreService::hasUnresolvedRecovery());
+            $this->assertDatabaseHas('documents', ['title' => 'Dokumen Window Asli']);
+            $this->assertSame('WINDOW-DOC-ORIGINAL', Storage::disk('local')->get($docPath));
+
+            // Writes work normally again after verified recovery.
+            $this->actingAs($admin)->post(route('announcements.store'), [
+                'title' => 'Aman Setelah Manual Recovery',
+                'category' => 'umum',
+                'status' => 'draft',
+                'content' => 'Allowed',
+            ])->assertRedirect();
+        } finally {
+            config(['filesystems.recovery_storage_root' => '']);
+            File::deleteDirectory($persistentRecovery);
+            if ($manualResult && File::isDirectory($manualResult['pre_restore_snapshot'])) {
+                File::deleteDirectory($manualResult['pre_restore_snapshot']);
+            }
+        }
+    }
+
     public function test_backup_refuses_public_directory_and_missing_encryption_key(): void
     {
         $service = app(BackupRestoreService::class);

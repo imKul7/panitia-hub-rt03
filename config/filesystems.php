@@ -19,6 +19,8 @@ return [
 
     'private_storage_root' => env('RT03_PRIVATE_STORAGE_ROOT', ''),
 
+    'recovery_storage_root' => env('RT03_RECOVERY_STORAGE_ROOT', ''),
+
     'backup_disk' => env('RT03_BACKUP_DISK', ''),
 
     'backup_encryption_key' => env('RT03_BACKUP_ENCRYPTION_KEY', ''),

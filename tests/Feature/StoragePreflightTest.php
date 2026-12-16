@@ -48,6 +48,17 @@ class StoragePreflightTest extends TestCase
         PrivateStorage::assertProductionReady(false);
     }
 
+    public function test_explicit_recovery_storage_root_is_honored_for_s3_or_dedicated_recovery_volume(): void
+    {
+        $original = config('filesystems.recovery_storage_root');
+        try {
+            config(['filesystems.recovery_storage_root' => '/data/rt03-recovery']);
+            $this->assertSame('/data/rt03-recovery', PrivateStorage::recoveryRoot());
+        } finally {
+            config(['filesystems.recovery_storage_root' => $original]);
+        }
+    }
+
     public function test_preflight_passes_write_read_delete_probe_on_isolated_external_root(): void
     {
         $isolatedRoot = sys_get_temp_dir().DIRECTORY_SEPARATOR.'rt03-preflight-test-'.uniqid();

@@ -8,11 +8,11 @@
 
 Di dalam Railway project `lively-art`, buat environment baru bernama **`staging`** (terpisah dari `production`) berisi:
 
-1. **Service Web:** `panitia-hub-rt03-staging` (deploy dari branch `main` setelah PR #27 di-merge, atau deploy manual dari branch review — **nonaktifkan auto-deploy production** sampai UAT lulus).
+1. **Service Web:** `panitia-hub-rt03-staging` — **deploy langsung dari branch PR #27 (`feat/production-readiness-2027-rt03`)** tanpa melakukan merge ke `main` dan tanpa menyentuh service `panitia-hub-rt03` production. Nonaktifkan auto-deploy production sampai seluruh uji staging & UAT lulus.
 2. **Database Service:** `MySQL-staging` (Railway MySQL 8.0 terkelola, terhubung lewat Railway Private Network `${{MySQL.MYSQLHOST}}`).
 3. **Persistent Storage (Pilih Salah Satu):**
    - **Opsi A (Paling Sederhana — Railway Volume):** Mount Railway Volume pada **`/data/rt03-private`** di service `panitia-hub-rt03-staging`. Startup script (`docker/render-start.sh`) otomatis menginisialisasi `chown www-data:www-data` + `chmod 0750`, menurunkan hak akses via `setpriv`, lalu menjalankan `panitia:preflight-storage --require-mount` sebagai `www-data`.
-   - **Opsi B (Paling Tahan Bencana — Cloudflare R2 / S3 Privat):** Pasang `league/flysystem-aws-s3-v3`, buat bucket privat terpisah `rt03-staging-private`, dan set `RT03_PRIVATE_DISK=s3`.
+   - **Opsi B (Paling Tahan Bencana — Cloudflare R2 / S3 Privat):** Pasang `league/flysystem-aws-s3-v3`, buat bucket privat terpisah `rt03-staging-private`, set `RT03_PRIVATE_DISK=s3`, **dan wajib** set `RT03_RECOVERY_STORAGE_ROOT=/data/rt03-recovery` (volume kecil persisten) atau `RT03_BACKUP_DISK=s3` agar metadata recovery tidak pernah jatuh ke filesystem ephemeral container.
 4. **Backup Eksternal Terpisah:** Bucket privat Cloudflare R2 / S3 `rt03-staging-backups` (`RT03_BACKUP_DISK=s3`) + jadwal harian (Railway Cron / GitHub Actions terjadwal) menjalankan `php artisan panitia:backup --disk=s3 --keep=14`.
 
 ---
