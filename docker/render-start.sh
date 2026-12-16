@@ -26,15 +26,13 @@ if [ "$RUNTIME_MODE" = "production" ]; then
             ;;
     esac
 
-    PRIVATE_DISK="${RT03_PRIVATE_DISK:-local}"
-    if [ "$PRIVATE_DISK" = "local" ]; then
-        PRIVATE_ROOT="${RT03_PRIVATE_STORAGE_ROOT:-/app/storage/app/private}"
-        mkdir -p "$PRIVATE_ROOT"
-        if [ ! -w "$PRIVATE_ROOT" ]; then
-            echo >&2 "PANITIA HUB refused to start: private storage root '$PRIVATE_ROOT' is not writable."
-            exit 1
-        fi
+    # Fail-closed persistent private storage preflight (rejects /app, /tmp, unset root,
+    # unmounted volumes, unwritable permissions, or incomplete S3/R2 config).
+    PREFLIGHT_FLAGS=""
+    if [ "${RT03_PRIVATE_DISK:-local}" = "local" ] && [ "${RT03_REQUIRE_VOLUME_MOUNT:-true}" = "true" ]; then
+        PREFLIGHT_FLAGS="--require-mount"
     fi
+    php artisan panitia:preflight-storage $PREFLIGHT_FLAGS --no-interaction
 
     # Production never runs db:seed, migrate:fresh, or reset commands automatically.
     if [ "${RT03_AUTO_MIGRATE:-false}" = "true" ]; then
@@ -45,7 +43,7 @@ if [ "$RUNTIME_MODE" = "production" ]; then
     php artisan route:cache --no-interaction
     php artisan view:cache --no-interaction
 
-    echo "PANITIA HUB RT03 starting in persistent ${APP_ENV} mode (DB=${DB_CONNECTION}, disk=${PRIVATE_DISK})."
+    echo "PANITIA HUB RT03 starting in persistent ${APP_ENV} mode (DB=${DB_CONNECTION}, disk=${RT03_PRIVATE_DISK:-local})."
     exec frankenphp run --config /etc/caddy/Caddyfile
 fi
 

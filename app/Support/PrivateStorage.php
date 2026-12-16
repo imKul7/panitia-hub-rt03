@@ -4,6 +4,7 @@ namespace App\Support;
 
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Support\Facades\Storage;
+use RuntimeException;
 
 final class PrivateStorage
 {
@@ -15,5 +16,134 @@ final class PrivateStorage
     public static function disk(): Filesystem
     {
         return Storage::disk(self::diskName());
+    }
+
+    /**
+     * Fail-closed preflight verification for persistent private storage.
+     *
+     * @return array{disk:string,root:?string,probe_ok:bool,mount_verified:bool}
+     */
+    public static function assertProductionReady(bool $requireMountCheck = false): array
+    {
+        $diskName = self::diskName();
+        if (!in_array($diskName, ['local', 's3'], true)) {
+            throw new RuntimeException(
+                "Private storage disk '{$diskName}' tidak didukung untuk production. Gunakan 'local' (volume persisten) atau 's3' (bucket privat)."
+            );
+        }
+
+        $mountVerified = false;
+        $resolvedRoot = null;
+
+        if ($diskName === 'local') {
+            $configuredRoot = (string) config('filesystems.private_storage_root', '');
+            if ($configuredRoot === '') {
+                throw new RuntimeException(
+                    'RT03_PRIVATE_STORAGE_ROOT wajib dikonfigurasi secara eksplisit pada mode production (tidak boleh memakai default container /app/storage/app/private).'
+                );
+            }
+
+            $normalized = str_replace('\\', '/', rtrim($configuredRoot, '/\\'));
+            $appBase = str_replace('\\', '/', rtrim(base_path(), '/\\'));
+
+            foreach (['/app', '/tmp', '/var/tmp', $appBase] as $forbidden) {
+                if ($forbidden !== '' && ($normalized === $forbidden || str_starts_with($normalized.'/', $forbidden.'/'))) {
+                    throw new RuntimeException(
+                        "RT03_PRIVATE_STORAGE_ROOT ('{$configuredRoot}') berada di direktori ephemeral container. Mount volume persisten di luar /app dan /tmp (misal: /data/rt03-private)."
+                    );
+                }
+            }
+
+            if (!is_dir($configuredRoot) && !@mkdir($configuredRoot, 0750, true) && !is_dir($configuredRoot)) {
+                throw new RuntimeException("Direktori storage persisten '{$configuredRoot}' tidak dapat dibuat.");
+            }
+            if (!is_writable($configuredRoot)) {
+                throw new RuntimeException("Direktori storage persisten '{$configuredRoot}' tidak dapat ditulisi oleh proses PHP/www-data.");
+            }
+
+            $resolvedRoot = realpath($configuredRoot) ?: $configuredRoot;
+
+            if ($requireMountCheck) {
+                $mountVerified = self::isBackedByMountedVolume($resolvedRoot);
+                if (!$mountVerified) {
+                    throw new RuntimeException(
+                        "Path '{$resolvedRoot}' tidak terdeteksi sebagai volume mount persisten di /proc/mounts. Pastikan Railway Volume benar-benar ter-mount."
+                    );
+                }
+            }
+        } else {
+            if (!class_exists(\League\Flysystem\AwsS3V3\AwsS3V3Adapter::class)) {
+                throw new RuntimeException(
+                    'Adapter S3/R2 (league/flysystem-aws-s3-v3) belum terpasang. Pasang paket tersebut sebelum mengaktifkan RT03_PRIVATE_DISK=s3.'
+                );
+            }
+            $s3Config = config('filesystems.disks.s3', []);
+            foreach (['bucket', 'region', 'key', 'secret'] as $requiredKey) {
+                if (blank($s3Config[$requiredKey] ?? null)) {
+                    throw new RuntimeException("Konfigurasi S3/R2 tidak lengkap: '{$requiredKey}' belum diisi.");
+                }
+            }
+            if (($s3Config['visibility'] ?? 'private') === 'public') {
+                throw new RuntimeException('Bucket private storage S3/R2 tidak boleh memiliki visibility public.');
+            }
+        }
+
+        // Execute a real write -> read -> delete probe on the configured disk.
+        $disk = self::disk();
+        $probePath = '.rt03-preflight/probe-'.bin2hex(random_bytes(8)).'.tmp';
+        $payload = 'rt03-preflight-'.now()->timestamp;
+
+        if (!$disk->put($probePath, $payload)) {
+            throw new RuntimeException("Gagal menulis file uji pada private storage disk '{$diskName}'.");
+        }
+        try {
+            $readBack = $disk->get($probePath);
+            if ($readBack !== $payload) {
+                throw new RuntimeException("Verifikasi baca private storage disk '{$diskName}' tidak konsisten.");
+            }
+        } finally {
+            $disk->delete($probePath);
+        }
+
+        return [
+            'disk' => $diskName,
+            'root' => $resolvedRoot,
+            'probe_ok' => true,
+            'mount_verified' => $mountVerified,
+        ];
+    }
+
+    /**
+     * Check Linux /proc/mounts to confirm a path lives on a non-root mounted volume.
+     */
+    private static function isBackedByMountedVolume(string $path): bool
+    {
+        if (!is_readable('/proc/mounts')) {
+            return false;
+        }
+        $normalized = rtrim(str_replace('\\', '/', $path), '/');
+        $lines = @file('/proc/mounts', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+        if (!is_array($lines)) {
+            return false;
+        }
+
+        $bestMount = '/';
+        foreach ($lines as $line) {
+            $parts = preg_split('/\s+/', $line);
+            if (!isset($parts[1])) {
+                continue;
+            }
+            $mountPoint = rtrim($parts[1], '/') ?: '/';
+            if ($mountPoint === '/') {
+                continue;
+            }
+            if ($normalized === $mountPoint || str_starts_with($normalized.'/', $mountPoint.'/')) {
+                if (strlen($mountPoint) > strlen($bestMount)) {
+                    $bestMount = $mountPoint;
+                }
+            }
+        }
+
+        return $bestMount !== '/';
     }
 }

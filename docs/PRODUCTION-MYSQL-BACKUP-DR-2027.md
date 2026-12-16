@@ -1,82 +1,59 @@
-# PANITIA HUB RT 03 — Arsitektur Production MySQL, Penyimpanan Privat, Backup & Disaster Recovery (Menuju 1 Juni 2027)
+# PANITIA HUB RT 03 — Arsitektur Production MySQL, Penyimpanan Privat, Backup Terenkripsi & Disaster Recovery (Menuju 1 Juni 2027)
 
-## 1. Pemisahan Tegas Mode Demo vs Production
+## 1. Pemisahan Tegas Mode Demo vs Production (Fail-Closed)
 
-Container Docker (`Dockerfile` + `docker/render-start.sh`) kini mendukung dua mode yang terisolasi tegas melalui `RT03_RUNTIME_MODE`:
+Container Docker (`Dockerfile` + `docker/render-start.sh`) memisahkan mode demo dan mode production secara ketat melalui `RT03_RUNTIME_MODE`:
 
 | Parameter | Mode Preview / Demo (`demo`, default) | Mode Staging / Production (`production`) |
 |---|---|---|
 | `RT03_RUNTIME_MODE` | `demo` (default) | `production` |
 | `RT03_DEMO_MODE` | Wajib `ephemeral` | **Ditolak** bila bernilai `ephemeral` |
 | `DB_CONNECTION` | Wajib `sqlite` di `/tmp/rt03-preview.sqlite` | Wajib persisten (`mysql`, `mariadb`, atau `pgsql`) — SQLite **ditolak** |
+| Private Storage Preflight | Tidak diwajibkan | **WAJIB LULUS** `php artisan panitia:preflight-storage --require-mount` (fail closed!) |
 | Auto `db:seed` | Ya (data struktur sample) | **TIDAK PERNAH** berjalan otomatis |
 | Auto `migrate` | Ya | Default `false` (`RT03_AUTO_MIGRATE=true` hanya jika diizinkan eksplisit) |
 | Cache Laravel | Tidak dicache | `config:cache`, `route:cache`, `view:cache` |
 
-## 2. Konfigurasi Railway MySQL (Rekomendasi Utama)
+## 2. Fail-Closed Persistent Private Storage
 
-`Dockerfile` sudah menyertakan ekstensi `pdo_mysql`, dan seluruh test suite kini diuji otomatis di CI terhadap **MySQL 8.0 strict mode** (`mysql-integration` pada `.github/workflows/quality-gate.yml`).
-
-Variabel environment yang dibutuhkan saat Railway MySQL aktif (nilai rahasia hanya disimpan di Railway Variables, **jangan di Git**):
-
-```dotenv
-APP_NAME="PANITIA HUB RT 03"
-APP_ENV=production
-APP_DEBUG=false
-APP_KEY=base64:...
-APP_URL=https://panitia-hub-rt03.up.railway.app
-APP_LOCALE=id
-APP_FALLBACK_LOCALE=id
-
-RT03_RUNTIME_MODE=production
-RT03_AUTO_MIGRATE=false
-TRUSTED_PROXIES=*
-SESSION_DRIVER=database
-SESSION_SECURE_COOKIE=true
-CACHE_STORE=database
-QUEUE_CONNECTION=database
-
-DB_CONNECTION=mysql
-DB_HOST=${{MySQL.MYSQLHOST}}
-DB_PORT=${{MySQL.MYSQLPORT}}
-DB_DATABASE=${{MySQL.MYSQLDATABASE}}
-DB_USERNAME=${{MySQL.MYSQLUSER}}
-DB_PASSWORD=${{MySQL.MYSQLPASSWORD}}
-```
-
-## 3. Penyimpanan Permanen Berkas Privat
-
-Seluruh upload privat (foto profil, galeri, dokumen sekretariat, bukti transaksi) menggunakan `App\Support\PrivateStorage` yang dikendalikan lewat `RT03_PRIVATE_DISK`:
+Seluruh upload privat (foto profil, galeri, dokumen sekretariat, bukti transaksi) menggunakan `App\Support\PrivateStorage`. Pada mode `production`, container **menolak menyala** jika preflight gagal:
 
 - **Opsi A — Railway Volume (`RT03_PRIVATE_DISK=local`)**:
-  - Mount volume khusus di `/data/rt03-private` (JANGAN mount di `/app/storage` karena akan menimpa `storage/framework/*` dan `storage/logs`).
-  - Set `RT03_PRIVATE_STORAGE_ROOT=/data/rt03-private`.
-  - Pastikan kepemilikan volume writable oleh user `www-data` (startup script akan gagal cepat bila direktori tidak writable).
+  - `RT03_PRIVATE_STORAGE_ROOT` **wajib diisi eksplisit** (misal `/data/rt03-private`). Default `/app/storage/app/private`, `/app/...`, dan `/tmp/...` **ditolak keras**.
+  - Mount volume khusus di `/data/rt03-private` (JANGAN mount di `/app/storage` agar `storage/framework/*` dan `storage/logs` tidak tertimpa).
+  - Preflight memverifikasi `/proc/mounts` (`--require-mount`) bahwa direktori benar-benar berada pada volume ter-mount **dan** menjalankan probe tulis → baca → hapus sebagai user `www-data`.
 - **Opsi B — Private S3-Compatible Object Storage (Cloudflare R2 / AWS S3, `RT03_PRIVATE_DISK=s3`)**:
-  - Bucket **privat** (tidak public-read); seluruh akses tetap melewati controller & otorisasi Laravel (`ProfileController`, `DocumentController`, `FinanceController`, `GalleryController`).
-  - Pasang `league/flysystem-aws-s3-v3` saat pemilik menyetujui aktivasi S3/R2, lalu isi `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_DEFAULT_REGION`, `AWS_BUCKET`, `AWS_ENDPOINT`.
+  - Preflight memverifikasi adapter `league/flysystem-aws-s3-v3` terpasang, kredensial lengkap, visibility bukan `public`, dan probe tulis → baca → hapus berhasil.
+  - Seluruh akses berkas tetap melewati controller & otorisasi Laravel.
 
-## 4. Target RPO / RTO & Prosedur Backup / Restore
+## 3. Backup Terenkripsi (AES-256-GCM) & Terautentikasi (HMAC-SHA256)
 
-- **RPO (Batas Toleransi Kehilangan Data):** Maksimal **24 jam** (backup otomatis harian pukul 02.00 WIB + snapshot manual wajib sebelum setiap migrasi/rilis).
-- **RTO (Target Waktu Pemulihan):** Maksimal **30 menit** untuk pemulihan database + berkas privat di Railway.
-- **Retensi:** Simpan 14 snapshot harian + 4 snapshot mingguan di penyimpanan terpisah (eksternal dari container Railway).
+Data pribadi peserta/wali anak dan transaksi keuangan **tidak boleh** disimpan dalam backup plaintext di container sementara.
 
-### Perintah Backup & Restore Terverifikasi SHA-256
+- **Kerahasiaan & Autentikasi:** Seluruh payload database (`database.ndjson.enc`) dan berkas privat (`files/*.enc`) dienkripsi dengan **AES-256-GCM** (IV acak 12-byte + auth tag 16-byte), sedangkan `manifest.json` ditandatangani dengan **HMAC-SHA256** (`manifest.sig`) menggunakan kunci turunan HKDF dari `RT03_BACKUP_ENCRYPTION_KEY`.
+- **Integritas (terpisah dari autentikasi):** SHA-256 checksum plaintext & ciphertext dicatat pada `manifest.json` dan diverifikasi sebelum restore.
+- **Konsistensi Snapshot & Hemat Memori:** Ekspor database berjalan dalam satu transaksi `REPEATABLE READ` (pada MySQL/MariaDB) dan di-stream per 500 baris (`chunkById`) ke NDJSON, tidak menumpuk seluruh tabel di RAM sekaligus.
+- **Penyimpanan Terpisah & Retensi:** Pada `production`, `panitia:backup` mewajibkan disk eksternal (`RT03_BACKUP_DISK`), menolak path di dalam `public/`, langsung menjalankan `verify()` pasca-backup, dan menerapkan retensi (`--keep=14`).
+- **Restore Atomik & Guard Production:**
+  - Sebelum menghapus data, `restore()` memverifikasi HMAC, dekripsi GCM, checksum, daftar migrasi (`schema_migrations`), dan seluruh tabel/kolom.
+  - Seluruh penghapusan & penulisan tabel berjalan di dalam **satu `DB::transaction()`** — jika gagal di tengah tabel mana pun, seluruh transaksi di-rollback sehingga database **tidak pernah** kosong atau setengah pulih.
+  - Pada `APP_ENV=production`, `panitia:restore` diblokir kecuali maintenance env `RT03_ALLOW_PRODUCTION_RESTORE=true` **dan** `--confirm=RESTORE-RT03-VERIFIED` diberikan secara eksplisit.
+
+### Perintah Operasional
 
 ```bash
-# 1. Buat snapshot terverifikasi (database + seluruh file privat + manifest SHA-256)
-php artisan panitia:backup --path=/path/ke/backup/rt03-20270601
+# 1. Buat backup terenkripsi & unggah ke disk eksternal (retensi 14 snapshot lokal)
+php artisan panitia:backup --disk=s3 --keep=14
 
-# 2. Verifikasi integritas checksum tanpa mengubah data
-php artisan panitia:restore /path/ke/backup/rt03-20270601 --verify-only
+# 2. Verifikasi autentikasi HMAC, dekripsi GCM, checksum, dan skema (read-only)
+php artisan panitia:restore rt03-20270601-020000 --from-disk=s3 --verify-only
 
-# 3. Pulihkan data (HANYA pada staging atau saat insiden terkonfirmasi)
-php artisan panitia:restore /path/ke/backup/rt03-20270601 --confirm=RESTORE-RT03-VERIFIED
+# 3. Pulihkan dari disk eksternal pada staging atau maintenance window terotorisasi
+php artisan panitia:restore rt03-20270601-020000 --from-disk=s3 --confirm=RESTORE-RT03-VERIFIED
 ```
 
-## 5. Batasan Rollback & Strategi Pemulihan
+## 4. Target RPO / RTO (Status: Target Operasional — Belum Terbukti Live)
 
-- Rollback image Docker saja **tidak** mengembalikan perubahan skema/data database.
-- Seluruh migrasi produksi wajib bersifat **additive** (menambah tabel/kolom/indeks, bukan menghapus kolom aktif dalam satu rilis).
-- Sebelum menjalankan migrasi di produksi: (1) jalankan `php artisan panitia:backup`, (2) uji migrasi + rollback di staging, (3) baru jalankan `php artisan migrate --force` di production.
+- **Target RPO:** ≤ 24 jam (backup harian terjadwal ke storage eksternal + snapshot wajib sebelum migrasi).
+- **Target RTO:** ≤ 30 menit.
+- **Catatan Kejujuran Status:** Siklus **Backup → Wipe → Restore → Verify** (termasuk rollback saat kegagalan di tengah restore dan restore dari disk eksternal) telah **terbukti secara otomatis** di SQLite dan MySQL 8.0 CI, namun **target RPO/RTO operasional belum boleh dinyatakan terpenuhi** sebelum dibuktikan lewat simulasi nyata pada environment staging Railway dengan MySQL & storage persisten aktif.
