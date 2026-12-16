@@ -4,16 +4,16 @@
 <body class="login-body"><main class="login-shell">
   <section class="login-scene" aria-label="Foto kegiatan panitia RT 03">
     @php($photos = collect([
-      is_file(public_path('images/rt03/optimized/panitia-01-960.webp')) ? 'optimized/panitia-01-960.webp' : collect(['panitia-01.jpg','panitia-01.jpeg','panitia-01.webp'])->first(fn($f)=>file_exists(public_path('images/rt03/'.$f))),
-      is_file(public_path('images/rt03/optimized/panitia-02-960.webp')) ? 'optimized/panitia-02-960.webp' : collect(['panitia-02.jpg','panitia-02.jpeg','panitia-02.webp'])->first(fn($f)=>file_exists(public_path('images/rt03/'.$f))),
-      is_file(public_path('images/rt03/optimized/panitia-03-960.webp')) ? 'optimized/panitia-03-960.webp' : collect(['panitia-03.jpg','panitia-03.jpeg','panitia-03.webp'])->first(fn($f)=>file_exists(public_path('images/rt03/'.$f))),
-    ])->filter()->values())
+      ['orig' => collect(['panitia-01.jpg','panitia-01.jpeg','panitia-01.webp'])->first(fn($f)=>file_exists(public_path('images/rt03/'.$f))), 'webp' => is_file(public_path('images/rt03/optimized/panitia-01-960.webp')) ? 'optimized/panitia-01-960.webp' : null],
+      ['orig' => collect(['panitia-02.jpg','panitia-02.jpeg','panitia-02.webp'])->first(fn($f)=>file_exists(public_path('images/rt03/'.$f))), 'webp' => is_file(public_path('images/rt03/optimized/panitia-02-960.webp')) ? 'optimized/panitia-02-960.webp' : null],
+      ['orig' => collect(['panitia-03.jpg','panitia-03.jpeg','panitia-03.webp'])->first(fn($f)=>file_exists(public_path('images/rt03/'.$f))), 'webp' => is_file(public_path('images/rt03/optimized/panitia-03-960.webp')) ? 'optimized/panitia-03-960.webp' : null],
+    ])->filter(fn($p) => !empty($p['orig']))->values())
     <div class="login-photo-stack" data-login-gallery>
-      @forelse($photos as $idx=>$file)
+      @forelse($photos as $idx=>$photo)
       @if($idx === 0)
-        <div class="login-photo active" data-login-slide style="background-image:url('{{ asset('images/rt03/'.$file) }}')"></div>
+        <div class="login-photo active" data-login-slide style="background-image:url('{{ asset('images/rt03/'.$photo['orig']) }}');@if($photo['webp'])background-image:image-set(url('{{ asset('images/rt03/'.$photo['webp']) }}') type('image/webp'),url('{{ asset('images/rt03/'.$photo['orig']) }}') type('image/jpeg'));@endif"></div>
       @else
-        <div class="login-photo" data-login-slide data-rt03-lazy-bg="{{ asset('images/rt03/'.$file) }}"></div>
+        <div class="login-photo" data-login-slide data-rt03-lazy-bg="{{ asset('images/rt03/'.($photo['webp'] ?? $photo['orig'])) }}"></div>
       @endif
       @empty
       <div class="login-art"><div class="login-circle login-circle-a"></div><div class="login-circle login-circle-b"></div><span class="art-year">17<span>08</span></span></div>
