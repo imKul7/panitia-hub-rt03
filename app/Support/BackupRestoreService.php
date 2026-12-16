@@ -68,7 +68,7 @@ final class BackupRestoreService
 
         try {
             $driver = DB::getDriverName();
-            if (in_array($driver, ['mysql', 'mariadb'], true)) {
+            if (in_array($driver, ['mysql', 'mariadb'], true) && DB::transactionLevel() === 0) {
                 // Ensure a single consistent point-in-time snapshot across all tables.
                 DB::statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
             }
