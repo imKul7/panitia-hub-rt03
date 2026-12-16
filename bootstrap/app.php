@@ -24,8 +24,49 @@ return Application::configure(basePath: dirname(__DIR__))
                 headers: Request::HEADER_X_FORWARDED_PROTO,
             );
         }
+
+        // Wait cleanly on safe GET/HEAD reads when Railway Free MySQL wakes from sleep,
+        // before StartSession or controllers touch the database.
+        $middleware->prependToGroup('web', \App\Http\Middleware\EnsureDatabaseReady::class);
     })
     ->withExceptions(function (Exceptions $exceptions) {
+        // Render branded HTTP 503 (never 500 or raw SQL/stack trace) when database is
+        // transiently waking up from sleep mid-request.
+        $exceptions->render(function (\Throwable $exception, Request $request) {
+            if (! \App\Support\DatabaseReadiness::isTransientConnectionError($exception)) {
+                return null;
+            }
+
+            $retryAfter = max(2, (int) config('database.retry_after_seconds', 5));
+            $isWrite = ! in_array($request->method(), ['GET', 'HEAD'], true);
+
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'message' => $isWrite
+                        ? 'Status penyimpanan belum dapat dipastikan. Periksa kembali riwayat data sebelum mengirim ulang.'
+                        : 'Layanan sedang menyiapkan koneksi database. Silakan coba lagi sebentar lagi.',
+                ], 503, [
+                    'Retry-After' => (string) $retryAfter,
+                    'Cache-Control' => 'no-store, private',
+                ]);
+            }
+
+            $safeTarget = $isWrite
+                ? \App\Support\DatabaseReadiness::safeReturnTarget($request, 'in_progress')
+                : null;
+
+            return response()->view('errors.service-warming', [
+                'retryAfter' => $retryAfter,
+                'isWriteAttempt' => $isWrite,
+                'writePhase' => $isWrite ? 'in_progress' : null,
+                'safeReturn' => $safeTarget,
+            ], 503, [
+                'Retry-After' => (string) $retryAfter,
+                'Cache-Control' => 'no-store, private',
+                'X-Content-Type-Options' => 'nosniff',
+            ]);
+        });
+
         // Known workspace HTTP failures should use our branded UI even when
         // APP_DEBUG is enabled locally. JSON and validation redirects retain
         // Laravel's native behavior; exception details stay in server logs.

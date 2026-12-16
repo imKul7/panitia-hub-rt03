@@ -18,6 +18,11 @@ return [
 
     'default' => env('DB_CONNECTION', 'sqlite'),
 
+    // Bounded cold-start wait for sleeping databases (e.g. Railway Free MySQL).
+    // Applied strictly to safe read requests (GET/HEAD); mutating writes never retry.
+    'cold_start_wait_ms' => (int) env('RT03_DB_COLD_START_WAIT_MS', 9000),
+    'retry_after_seconds' => (int) env('RT03_DB_RETRY_AFTER_SECONDS', 5),
+
     /*
     |--------------------------------------------------------------------------
     | Database Connections
@@ -59,7 +64,8 @@ return [
             'engine' => null,
             'options' => extension_loaded('pdo_mysql') ? array_filter([
                 PDO::MYSQL_ATTR_SSL_CA => env('MYSQL_ATTR_SSL_CA'),
-            ]) : [],
+                PDO::ATTR_TIMEOUT => max(1, (int) env('RT03_DB_CONNECT_TIMEOUT_SECONDS', 3)),
+            ], static fn ($value) => $value !== null && $value !== '') : [],
         ],
 
         'mariadb' => [
@@ -79,7 +85,8 @@ return [
             'engine' => null,
             'options' => extension_loaded('pdo_mysql') ? array_filter([
                 PDO::MYSQL_ATTR_SSL_CA => env('MYSQL_ATTR_SSL_CA'),
-            ]) : [],
+                PDO::ATTR_TIMEOUT => max(1, (int) env('RT03_DB_CONNECT_TIMEOUT_SECONDS', 3)),
+            ], static fn ($value) => $value !== null && $value !== '') : [],
         ],
 
         'pgsql' => [
