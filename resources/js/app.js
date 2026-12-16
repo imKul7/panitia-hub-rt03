@@ -18,6 +18,7 @@ import {
   GraduationCap, HeartHandshake, ImageOff, BadgeCheck, Camera, Clock,
   Eye, IdCard, Inbox, KeyRound, LockKeyhole, MapPin, Save, Shield,
   ShieldCheck, Upload, UsersRound, ClipboardList, Music2,
+  House, Medal, Sun, Moon, Monitor, SunMoon, Volume2, VolumeX, LogIn,
 } from 'lucide';
 
 const icons = {
@@ -35,7 +36,11 @@ const icons = {
   HeartHandshake, ImageOff, BadgeCheck, Camera, Clock, Eye, IdCard,
   Inbox, KeyRound, LockKeyhole, MapPin, Save, Shield, ShieldCheck,
   Upload, UsersRound, ClipboardList, Music2,
+  House, Medal, Sun, Moon, Monitor, SunMoon, Volume2, VolumeX, LogIn,
 };
+import './theme-system.js';
+import './ui-sound.js';
+import './civic-motion.js';
 import './public-navigation.js';
 import './public-audio.js';
 import './workspace-navigation.js';

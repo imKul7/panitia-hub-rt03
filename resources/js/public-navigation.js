@@ -50,6 +50,24 @@ if (rt03Body?.matches('[data-rt03-public-router]') && rt03Nav
       if (active) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
     });
+    // Keep mobile bottom bar & More sheet synchronized across swaps and Back/Forward.
+    const bottomTabs = document.querySelectorAll('[data-rt03-public-bottom-nav] a[data-rt03-tab-path], [data-rt03-public-sheet-links] a[data-rt03-tab-path]');
+    let matchedDirectTab = false;
+    bottomTabs.forEach(link => {
+      const active = link.dataset.rt03TabPath === path;
+      link.classList.toggle('is-active', active);
+      if (active) {
+        link.setAttribute('aria-current', 'page');
+        if (link.closest('[data-rt03-public-bottom-nav]')) matchedDirectTab = true;
+      } else {
+        link.removeAttribute('aria-current');
+      }
+    });
+    const moreTrigger = document.querySelector('[data-rt03-more-trigger]');
+    if (moreTrigger) {
+      const inMore = !matchedDirectTab && (path === '/informasi/pengumuman' || path === '/galeri');
+      moreTrigger.classList.toggle('is-active', inMore);
+    }
     reflectPending(null);
   }
 

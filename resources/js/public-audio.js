@@ -31,7 +31,7 @@ if (audio instanceof HTMLAudioElement) {
     else if (failed || audio.error) message = 'Audio tidak dapat diputar. Periksa file MP3.';
     else if (audio.ended) message = 'Musik selesai · tekan Putar untuk mengulang';
     else if (userPaused) message = 'Musik dijeda';
-    else if (blocked) message = 'Browser menahan autoplay · ketuk Putar';
+    else if (blocked) message = 'Ketuk Putar untuk mendengarkan Indonesia Raya.';
     else message = 'Menyiapkan musik...';
 
     document.querySelectorAll('[data-rt03-anthem-player]').forEach(wrapper => {

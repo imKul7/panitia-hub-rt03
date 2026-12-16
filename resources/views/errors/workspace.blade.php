@@ -4,7 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex,nofollow">
+  <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#c82539">
+  <script src="{{ asset('js/rt03-theme-init.js') }}"></script>
   @php
     [$heading,$description] = match ((int) $status) {
       403 => ['Akses dibatasi','Akun ini tidak mempunyai izin untuk menjalankan tindakan tersebut. Hubungi ketua panitia atau admin jika perlu akses.'],
@@ -37,6 +39,14 @@
     .secondary:hover{background:#e8ecf1}
     a:focus-visible{outline:3px solid rgba(200,37,57,.45);outline-offset:3px}
     .foot{font-size:10px;color:#a0abba;margin-top:25px;letter-spacing:.08em}
+    html[data-theme="dark"]{color:#edf2f7;background:#0b1220}
+    html[data-theme="dark"] body{background:radial-gradient(circle at 85% 12%,rgba(240,75,89,.14),transparent 34%),#0b1220}
+    html[data-theme="dark"] .card{background:#111c2e;border-color:rgba(148,174,206,.18);box-shadow:0 24px 64px rgba(2,6,16,.55)}
+    html[data-theme="dark"] p,html[data-theme="dark"] .label{color:#9fb0c6}
+    html[data-theme="dark"] .details{background:#17253c;color:#c2d1e2}
+    html[data-theme="dark"] .secondary{background:#17253c;color:#edf2f7}
+    html[data-theme="dark"] .secondary:hover{background:#213452}
+    html[data-theme="dark"] .icon{background:rgba(240,75,89,.16);color:#f04b59}
   </style>
 </head>
 <body>

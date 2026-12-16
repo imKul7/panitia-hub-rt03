@@ -56,6 +56,23 @@ if (workspaceBody && workspaceSidebar && window.fetch && window.DOMParser
       if (active) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
     });
+    // Sync mobile workspace bottom bar & overflow sheet cleanly.
+    let matchedDirectTab = false;
+    document.querySelectorAll('[data-rt03-workspace-bottom-nav] a[data-rt03-tab-path], [data-rt03-workspace-sheet-links] a[data-rt03-tab-path]').forEach(link => {
+      const active = link.dataset.rt03TabPath === path;
+      link.classList.toggle('is-active', active);
+      if (active) {
+        link.setAttribute('aria-current', 'page');
+        if (link.closest('[data-rt03-workspace-bottom-nav]')) matchedDirectTab = true;
+      } else {
+        link.removeAttribute('aria-current');
+      }
+    });
+    const moreTrigger = document.querySelector('[data-rt03-workspace-more-trigger]');
+    if (moreTrigger) {
+      const inMore = !matchedDirectTab && Boolean(document.querySelector('[data-rt03-workspace-sheet-links] a.is-active'));
+      moreTrigger.classList.toggle('is-active', inMore);
+    }
   }
 
   function pendingPage(path) {
