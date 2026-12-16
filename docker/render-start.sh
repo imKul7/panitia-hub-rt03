@@ -66,7 +66,7 @@ if [ "$RUNTIME_MODE" = "production" ]; then
         $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
         $res = App\Support\DatabaseReadiness::waitUntilReady($max * 1000);
         if (!$res["ready"]) {
-            fwrite(STDERR, "PANITIA HUB warning: database not yet ready after {$res[\"elapsed_ms\"]}ms boot wait (budget {$max}s); runtime 503 readiness middleware will handle warming requests.\n");
+            fwrite(STDERR, "PANITIA HUB warning: database not yet ready after " . $res["elapsed_ms"] . "ms boot wait (budget {$max}s); runtime 503 readiness middleware will handle warming requests.\n");
         }
     ' "$DB_BOOT_WAIT"
 
